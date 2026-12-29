@@ -1,0 +1,16 @@
+$ python tests/security_scan.py --target environment/gridsvc --json evidence/scan/scan-report-baseline.json
+{"files_scanned": 7, "high": 8, "low": 0, "medium": 0, "total": 8}
+high fast-password-hash auth.py:12 :: return hashlib.sha256(password.encode("utf-8")).hexdigest()
+high hardcoded-secret config.py:9 :: JWT_SECRET = "dev-secret-123"
+high debug-enabled config.py:10 :: DEBUG = True
+high sql-quote-concat main.py:172 :: where.append("status = '" + status + "'")
+high sql-concat-str main.py:175 :: sql = "SELECT * FROM commands" + where_sql + " ORDER BY created_at DESC LIMIT " + str(limit) + " OFFSET " + str(offset)
+high sql-quote-concat main.py:185 :: sql = "SELECT * FROM commands WHERE id = '" + command_id + "'"
+high sql-quote-concat main.py:218 :: sql = "UPDATE commands SET status = '" + body.status + "', updated_at = now() WHERE id = '" + command_id + "' RETURNING *"
+high sql-percent-format main.py:231 :: row = conn.execute("SELECT * FROM commands WHERE id = '%s'" % command_id).fetchone()
+EXIT=1
+
+$ python tests/security_scan.py --target solution/hardened/gridsvc --json evidence/scan/scan-report-hardened.json
+{"files_scanned": 9, "high": 0, "low": 0, "medium": 0, "total": 0}
+EXIT=0
+

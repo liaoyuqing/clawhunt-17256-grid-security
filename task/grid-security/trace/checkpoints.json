@@ -1,0 +1,242 @@
+{
+  "anchor": "2026-12-21T09:00:00+08:00",
+  "horizon_hours": 72,
+  "milestones": [
+    {
+      "id": "M0",
+      "name": "Recon and baseline evidence",
+      "window": {
+        "start_h": 0,
+        "end_h": 6
+      },
+      "deps": [],
+      "subtasks": [
+        "read instruction",
+        "baseline static scan",
+        "baseline oracle",
+        "threat-to-endpoint map"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python tests/security_scan.py --target environment/gridsvc --json evidence/scan/scan-report-baseline.json",
+          "python scripts/grade.py --variant baseline --no-build --log evidence/logs/ac2-empty.log"
+        ],
+        "expected": [
+          "baseline scan exit 1, high=8",
+          "baseline oracle exit 1, reward=0"
+        ],
+        "evidence": [
+          "evidence/scan/scan-report-baseline.json",
+          "evidence/logs/ac2-empty.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 60000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M1",
+      "name": "R1 substation isolation, RBAC, token lifecycle",
+      "window": {
+        "start_h": 6,
+        "end_h": 18
+      },
+      "deps": [
+        "M0"
+      ],
+      "subtasks": [
+        "password hashing",
+        "access token claims checks",
+        "refresh rotation and family revocation",
+        "server-side identity",
+        "RBAC enforcement",
+        "substation and resource scoping"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m pytest /tests/test_outputs.py -q -k 'test_r1_'"
+        ],
+        "expected": [
+          "13 R1 tests pass",
+          "reference oracle reward=1"
+        ],
+        "evidence": [
+          "evidence/logs/ac2-oracle.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 180000,
+      "wait_seconds": 180
+    },
+    {
+      "id": "M2",
+      "name": "R2 envelope encryption, masking, log hygiene",
+      "window": {
+        "start_h": 18,
+        "end_h": 30
+      },
+      "deps": [
+        "M1"
+      ],
+      "subtasks": [
+        "substation DEK wrap/unwrap",
+        "field encryption with AAD",
+        "blind index",
+        "masking and pii:read reveal",
+        "key rotation",
+        "log/audit redaction"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m pytest /tests/test_outputs.py -q -k 'test_r2_'"
+        ],
+        "expected": [
+          "6 R2 tests pass",
+          "seed contains no plaintext phone"
+        ],
+        "evidence": [
+          "evidence/logs/ac2-oracle.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 150000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M3",
+      "name": "R3 webhook trust and immutable audit",
+      "window": {
+        "start_h": 30,
+        "end_h": 44
+      },
+      "deps": [
+        "M1",
+        "M2"
+      ],
+      "subtasks": [
+        "inbound HMAC and header validation",
+        "timestamp window",
+        "nonce replay cache",
+        "per-subscription rate limit",
+        "outbound signature",
+        "audit hash chain and DB trigger",
+        "audit logs/verify endpoints"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m pytest /tests/test_outputs.py -q -k 'test_r3_'"
+        ],
+        "expected": [
+          "10 R3 tests pass",
+          "UPDATE audit_log raises"
+        ],
+        "evidence": [
+          "evidence/logs/ac2-oracle.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 150000,
+      "wait_seconds": 180
+    },
+    {
+      "id": "M4",
+      "name": "R4 holds, retention, export, erasure, review, scan",
+      "window": {
+        "start_h": 44,
+        "end_h": 58
+      },
+      "deps": [
+        "M2",
+        "M3"
+      ],
+      "subtasks": [
+        "legal holds",
+        "retention with exemptions",
+        "four-eyes export with encrypted file and expiry",
+        "crypto-shred erasure",
+        "permission review report",
+        "static security scan"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m pytest /tests/test_outputs.py -q -k 'test_r4_'",
+          "python tests/security_scan.py --target solution/hardened/gridsvc --json evidence/scan/scan-report-hardened.json"
+        ],
+        "expected": [
+          "7 R4 tests pass",
+          "scan exit 0, high=0"
+        ],
+        "evidence": [
+          "evidence/scan/scan-report-hardened.json",
+          "evidence/logs/ac2-oracle.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 160000,
+      "wait_seconds": 180
+    },
+    {
+      "id": "M5",
+      "name": "Full regression, mutation check, evidence freeze",
+      "window": {
+        "start_h": 58,
+        "end_h": 72
+      },
+      "deps": [
+        "M4"
+      ],
+      "subtasks": [
+        "reference oracle",
+        "baseline oracle",
+        "mutation suite",
+        "compile check",
+        "evidence freeze"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/grade.py --variant reference --no-build --log evidence/logs/ac2-oracle.log",
+          "python scripts/grade.py --variant baseline --no-build --log evidence/logs/ac2-empty.log",
+          "python scripts/run_mutations.py",
+          "python scripts/check_trace.py"
+        ],
+        "expected": [
+          "reference exit 0 reward=1 (37 passed)",
+          "baseline exit 1 reward=0",
+          "mutation score 18/18",
+          "check_trace exit 0"
+        ],
+        "evidence": [
+          "evidence/logs/ac2-oracle.log",
+          "evidence/logs/ac2-empty.log",
+          "evidence/ac3-mutation.jsonl",
+          "docs/mutation-report.md"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6"
+      ],
+      "token_budget": 120000,
+      "wait_seconds": 300
+    }
+  ]
+}

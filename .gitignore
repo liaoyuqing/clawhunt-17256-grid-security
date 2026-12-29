@@ -1,0 +1,20 @@
+# Delivery-side handoff files (not part of the task repository)
+REQUIREMENT.md
+session-id.txt
+REVIEW.md
+REVIEW-ROUND-*.md
+BLOCKER.md
+HANDOFF.md
+*.tmp
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.mutants/
+clean/
+
+# Local runtime output
+.venv/
+venv/
+exports/

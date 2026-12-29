@@ -1,0 +1,3 @@
+$ python scripts/check_trace.py
+{"actual_elapsed_seconds_recorded": 2692.0, "actual_events": 10, "evidence_files_checked": 11, "horizon_hours": 72, "ok": true, "plan_milestones": 6, "problems": [], "tokens_recorded": 0, "total_planned_token_budget": 820000, "total_planned_wait_seconds": 1080}
+EXIT=0

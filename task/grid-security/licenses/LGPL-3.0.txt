@@ -1,0 +1,7 @@
+GNU Lesser General Public License v3.0
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+The `psycopg[binary]` wheel is installed at image build time from PyPI and is not redistributed in this repository. It is licensed under LGPL-3.0-only; the binary wheel bundles libpq. The full license text is available at:
+
+https://www.gnu.org/licenses/lgpl-3.0.txt

@@ -1,0 +1,7 @@
+Source log: evidence/logs/ac2-empty.log
+32 failed, 5 passed, 4 warnings in 76.07s (0:01:16)
+=== grading summary ===
+variant=baseline
+pytest_exit=1
+reward=0
+elapsed_seconds=95.6

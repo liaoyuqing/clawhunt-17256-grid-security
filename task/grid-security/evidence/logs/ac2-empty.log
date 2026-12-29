@@ -1,0 +1,165 @@
+#1 [internal] load local bake definitions
+#1 reading from stdin 607B 0.0s done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 473B done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.11-slim
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 69B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [1/6] FROM docker.io/library/python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
+#6 resolve docker.io/library/python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d 0.0s done
+#6 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 779B done
+#5 DONE 0.0s
+
+#7 [4/6] RUN pip install --no-cache-dir -r /app/requirements.txt
+#7 CACHED
+
+#8 [5/6] COPY gridsvc /app/gridsvc
+#8 CACHED
+
+#9 [2/6] WORKDIR /app
+#9 CACHED
+
+#10 [3/6] COPY requirements.txt /app/requirements.txt
+#10 CACHED
+
+#11 [6/6] RUN mkdir -p /app/exports /logs/verifier
+#11 CACHED
+
+#12 exporting to image
+#12 exporting layers done
+#12 exporting manifest sha256:7cc4b342e3f2b53ca8bca1474d06ed36f35de5361de7e3e670a128a9d30d42e4 done
+#12 exporting config sha256:9488a6926ebec654489bea53a0a24d0f6cdb7d12a86bc8babb465ca0770b3297 done
+#12 exporting attestation manifest sha256:602c980929cfb04ab2929050cb82439b08c110ef4ec995edb26d5a3bd99254d9 0.0s done
+#12 exporting manifest list sha256:af01de248d2c9ce0285159e3e5698019121bf96f8ba218179c11df36023b1f12
+#12 exporting manifest list sha256:af01de248d2c9ce0285159e3e5698019121bf96f8ba218179c11df36023b1f12 0.0s done
+#12 naming to docker.io/library/grid17256-app:latest done
+#12 unpacking to docker.io/library/grid17256-app:latest 0.0s done
+#12 DONE 0.2s
+
+#13 resolving provenance for metadata file
+#13 DONE 0.0s
+ Image grid17256-app Building 
+ Image grid17256-app Built 
+...FFFFFFFFFFFFFFFF.FFFFFFFFFFFFFF.FF                                    [100%]
+=================================== FAILURES ===================================
+/tests/test_outputs.py:202: assert 86400 <= 900
+/tests/test_outputs.py:215: AssertionError: assert 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4ZTAyNTg1Ny1iNmVjLTUxYzEtYjkzNi0xMjc0YWRkNTFkM2YiLCJzdWJzdGF0aW9uX2lk...IiwicmVzb3VyY2VfaWQiOm51bGwsImlhdCI6MTc5ODU1MDU5MCwiZXhwIjoxNzk4NjM2OTkwfQ.Dc3HbrqhKDZ4BJsACluqqQywaIu_zRaf2LheS723fCA' != 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4ZTAyNTg1Ny1iNmVjLTUxYzEtYjkzNi0xMjc0YWRkNTFkM2YiLCJzdWJzdGF0aW9uX2lk...IiwicmVzb3VyY2VfaWQiOm51bGwsImlhdCI6MTc5ODU1MDU5MCwiZXhwIjoxNzk4NjM2OTkwfQ.Dc3HbrqhKDZ4BJsACluqqQywaIu_zRaf2LheS723fCA'
+/tests/test_outputs.py:227: AssertionError: {"detail":"invalid token"}
+/tests/test_outputs.py:239: AssertionError: assert 200 == 404
+/tests/test_outputs.py:251: assert 80000 == 1600
+/tests/test_outputs.py:265: AssertionError: assert 200 == 404
+/tests/test_outputs.py:285: AssertionError: assert 201 == 403
+/tests/test_outputs.py:301: assert 3000 == 60
+/tests/test_outputs.py:310: AssertionError: assert False
+/tests/test_outputs.py:324: AssertionError: assert False
+/tests/test_outputs.py:348: AssertionError: assert '15801000500' == '158****0500'
+/tests/test_outputs.py:375: assert 80001 == 1
+/tests/test_outputs.py:400: AssertionError: 15801999999
+/tests/test_outputs.py:413: AssertionError: assert False
+/tests/test_outputs.py:448: KeyError: 'substation_keys'
+/tests/test_outputs.py:470: AssertionError: {"detail":"bad signature"}
+/tests/test_outputs.py:492: AssertionError: {"detail":"bad signature"}
+/tests/test_outputs.py:509: AssertionError: {"detail":"bad signature"}
+/tests/test_outputs.py:522: AssertionError: request 0: 401 {"detail":"bad signature"}
+/tests/test_outputs.py:536: KeyError: 'timestamp'
+/tests/test_outputs.py:556: assert 0 >= 1
+/tests/test_outputs.py:569: Failed: DID NOT RAISE <class 'psycopg.Error'>
+/tests/test_outputs.py:581: assert False
+/tests/test_outputs.py:603: AssertionError: assert 204 == 409
+/tests/test_outputs.py:630: AssertionError:
+/tests/test_outputs.py:648: assert 250 == 4
+/tests/test_outputs.py:666: AssertionError: {"id":"2eb4e5f8-d88f-44ff-bb66-ec9204b05754","status":"ready"}
+/tests/test_outputs.py:719: TypeError: 'NoneType' object is not subscriptable
+/tests/test_outputs.py:738: AssertionError: assert set() == {'viewer01@t0...example.test'}
+/tests/test_outputs.py:760: AssertionError: {"files_scanned": 7, "high": 8, "low": 0, "medium": 0, "total": 8}
+/tests/test_outputs.py:778: AssertionError: assert 200 == 422
+/tests/test_outputs.py:792: AssertionError: {"detail":"bad signature"}
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/starlette/testclient.py:40
+  /usr/local/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-73o90198'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/tests/pytest-cache-files-cfdc049y'
+    config.cache.set("cache/lastfailed", self.lastfailed)
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-9304nf0h'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_r1_access_token_lifetime_capped - asser...
+FAILED ../tests/test_outputs.py::test_r1_refresh_rotation_and_reuse_detection
+FAILED ../tests/test_outputs.py::test_r1_role_and_substation_derived_from_db
+FAILED ../tests/test_outputs.py::test_r1_cross_substation_resources_hidden - ...
+FAILED ../tests/test_outputs.py::test_r1_list_scoped_to_substation - assert 8...
+FAILED ../tests/test_outputs.py::test_r1_resource_self_scope - AssertionError...
+FAILED ../tests/test_outputs.py::test_r1_rbac_denials - AssertionError: asser...
+FAILED ../tests/test_outputs.py::test_r1_admin_users_scoped_and_no_hash - ass...
+FAILED ../tests/test_outputs.py::test_r1_password_hash_strength - AssertionEr...
+FAILED ../tests/test_outputs.py::test_r2_pii_encrypted_at_rest - AssertionErr...
+FAILED ../tests/test_outputs.py::test_r2_masked_by_default_revealed_with_permission
+FAILED ../tests/test_outputs.py::test_r2_blind_index_phone_search - assert 80...
+FAILED ../tests/test_outputs.py::test_r2_no_plaintext_pii_in_audit_or_deliveries
+FAILED ../tests/test_outputs.py::test_r2_key_rotation_keeps_old_and_encrypts_new
+FAILED ../tests/test_outputs.py::test_r2_seed_dataset_sizes - KeyError: 'subs...
+FAILED ../tests/test_outputs.py::test_r3_inbound_signature_and_header_validation
+FAILED ../tests/test_outputs.py::test_r3_inbound_valid_signed_event_recorded
+FAILED ../tests/test_outputs.py::test_r3_inbound_nonce_replay_rejected - Asse...
+FAILED ../tests/test_outputs.py::test_r3_inbound_rate_limit_per_subscription
+FAILED ../tests/test_outputs.py::test_r3_outbound_signature_verifiable_and_unique
+FAILED ../tests/test_outputs.py::test_r3_audit_chain_verifies_and_matches_log
+FAILED ../tests/test_outputs.py::test_r3_audit_rows_append_only_in_database
+FAILED ../tests/test_outputs.py::test_r3_audit_logs_substation_scoped - asser...
+FAILED ../tests/test_outputs.py::test_r4_legal_hold_blocks_delete_and_deletion
+FAILED ../tests/test_outputs.py::test_r4_substation_wide_legal_hold_blocks_delete
+FAILED ../tests/test_outputs.py::test_r4_retention_respects_legal_hold - asse...
+FAILED ../tests/test_outputs.py::test_r4_export_four_eyes_expiry_and_encrypted_file
+FAILED ../tests/test_outputs.py::test_r4_deletion_crypto_shreds_pii - TypeErr...
+FAILED ../tests/test_outputs.py::test_r4_permission_review_report - Assertion...
+FAILED ../tests/test_outputs.py::test_r4_scan_has_no_high_findings - Assertio...
+FAILED ../tests/test_outputs.py::test_r1_list_limit_boundary - AssertionError...
+FAILED ../tests/test_outputs.py::test_r3_timestamp_window_boundary - Assertio...
+32 failed, 5 passed, 4 warnings in 76.07s (0:01:16)
+
+ Network grid17256_default Creating 
+ Network grid17256_default Created 
+ Container grid17256-redis-1 Creating 
+ Container grid17256-db-1 Creating 
+ Container grid17256-redis-1 Created 
+ Container grid17256-db-1 Created 
+ Container grid17256-redis-1 Starting 
+ Container grid17256-db-1 Starting 
+ Container grid17256-redis-1 Started 
+ Container grid17256-db-1 Started 
+ Container grid17256-db-1 Waiting 
+ Container grid17256-redis-1 Waiting 
+ Container grid17256-db-1 Healthy 
+ Container grid17256-redis-1 Healthy 
+ Container grid17256-app-run-b0b1f01fd0d0 Creating 
+ Container grid17256-app-run-b0b1f01fd0d0 Created 
+
+=== grading summary ===
+variant=baseline
+pytest_exit=1
+reward=0
+elapsed_seconds=95.6

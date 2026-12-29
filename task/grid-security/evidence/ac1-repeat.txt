@@ -1,0 +1,6 @@
+compileall_exit=0
+988a883484e5665fb5206e7daaf1fb7cd548ecbaf35c7be64d582748be22f125
+packed_files=34
+hidden_tests=37
+baseline_py=7 hardened_py=9
+PACK OK

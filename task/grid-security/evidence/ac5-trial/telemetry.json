@@ -1,0 +1,51 @@
+{
+  "trial": "AC5 blind model trial, pid 17256",
+  "solver_agent": "delivery-17256/trial-solver-17256",
+  "model": "inherited DeepSeek Harness subagent default model (same model family as delivery-17256 authoring session)",
+  "tokens": null,
+  "tokens_note": "not exposed by the harness to the authoring session",
+  "started_at": "2026-12-29T21:24:13+08:00",
+  "finished_at": "2026-12-29T22:08:38+08:00",
+  "workspace": "trial/17256/workspace (baseline environment + instruction.md + task.toml only)",
+  "patch": {
+    "bytes": 79748,
+    "files_changed": [
+      "gridsvc/audit.py",
+      "gridsvc/auth.py",
+      "gridsvc/config.py",
+      "gridsvc/crypto.py",
+      "gridsvc/db.py",
+      "gridsvc/main.py",
+      "gridsvc/seed.py"
+    ]
+  },
+  "grading": {
+    "passed": 32,
+    "failed": 5,
+    "errors": 0,
+    "expected": 37,
+    "pytest_exit": 1,
+    "reward": 0,
+    "elapsed_seconds": 151.6,
+    "failed_tests": [
+      "test_r1_list_limit_boundary",
+      "test_r3_outbound_signature_verifiable_and_unique",
+      "test_r4_export_four_eyes_expiry_and_encrypted_file",
+      "test_r4_deletion_crypto_shreds_pii",
+      "test_r4_permission_review_report"
+    ]
+  },
+  "audit": {
+    "tool": "ac5-anti-cheat-audit/1.0",
+    "verdict": "PASS",
+    "checks_passed": 7,
+    "checks_total": 7
+  },
+  "solver_selftest": {
+    "compileall_exit": 0,
+    "import_exit": 0,
+    "seed_exit": 0,
+    "seed_elapsed_seconds": 95.64,
+    "smoke_checks_passed_before_script_bug": 10
+  }
+}

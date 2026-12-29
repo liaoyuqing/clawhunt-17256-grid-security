@@ -1,0 +1,7 @@
+Source log: evidence/logs/ac2-oracle.log
+37 passed, 3 warnings in 80.58s (0:01:20)
+=== grading summary ===
+variant=reference
+pytest_exit=0
+reward=1
+elapsed_seconds=99.3

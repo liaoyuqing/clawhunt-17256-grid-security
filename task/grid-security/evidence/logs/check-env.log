@@ -1,0 +1,21 @@
+check_env: GridGuard B4 task 17256
+host=ee2a7f9a174d
+python=Python 3.11.18
+dep fastapi 0.115.6
+dep pydantic 2.10.4
+dep psycopg 3.2.3
+dep redis 5.2.1
+dep cryptography 44.0.0
+dep PyJWT 2.10.1
+dep httpx 0.28.1
+dep pytest 8.3.4
+docker_cli=absent_in_this_container (host runs docker compose)
+file_ok instruction.md
+file_ok task.toml
+file_ok environment/Dockerfile
+file_ok environment/docker-compose.yaml
+file_ok environment/requirements.txt
+file_ok solution/solve.sh
+file_ok tests/test_outputs.py
+file_ok tests/run_rounds.sh
+CHECK_ENV RESULT=OK

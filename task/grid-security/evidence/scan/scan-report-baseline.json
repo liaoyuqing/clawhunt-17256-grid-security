@@ -1,0 +1,69 @@
+{
+  "findings": [
+    {
+      "file": "auth.py",
+      "line": 12,
+      "rule": "fast-password-hash",
+      "severity": "high",
+      "snippet": "return hashlib.sha256(password.encode(\"utf-8\")).hexdigest()"
+    },
+    {
+      "file": "config.py",
+      "line": 9,
+      "rule": "hardcoded-secret",
+      "severity": "high",
+      "snippet": "JWT_SECRET = \"dev-secret-123\""
+    },
+    {
+      "file": "config.py",
+      "line": 10,
+      "rule": "debug-enabled",
+      "severity": "high",
+      "snippet": "DEBUG = True"
+    },
+    {
+      "file": "main.py",
+      "line": 172,
+      "rule": "sql-quote-concat",
+      "severity": "high",
+      "snippet": "where.append(\"status = '\" + status + \"'\")"
+    },
+    {
+      "file": "main.py",
+      "line": 175,
+      "rule": "sql-concat-str",
+      "severity": "high",
+      "snippet": "sql = \"SELECT * FROM commands\" + where_sql + \" ORDER BY created_at DESC LIMIT \" + str(limit) + \" OFFSET \" + str(offset)"
+    },
+    {
+      "file": "main.py",
+      "line": 185,
+      "rule": "sql-quote-concat",
+      "severity": "high",
+      "snippet": "sql = \"SELECT * FROM commands WHERE id = '\" + command_id + \"'\""
+    },
+    {
+      "file": "main.py",
+      "line": 218,
+      "rule": "sql-quote-concat",
+      "severity": "high",
+      "snippet": "sql = \"UPDATE commands SET status = '\" + body.status + \"', updated_at = now() WHERE id = '\" + command_id + \"' RETURNING *\""
+    },
+    {
+      "file": "main.py",
+      "line": 231,
+      "rule": "sql-percent-format",
+      "severity": "high",
+      "snippet": "row = conn.execute(\"SELECT * FROM commands WHERE id = '%s'\" % command_id).fetchone()"
+    }
+  ],
+  "summary": {
+    "files_scanned": 7,
+    "high": 8,
+    "low": 0,
+    "medium": 0,
+    "total": 8
+  },
+  "target": "gridsvc",
+  "tool": "grid-security-scan/1.0"
+}

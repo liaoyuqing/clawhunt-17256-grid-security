@@ -1,0 +1,14 @@
+flowchart TD
+  M0["M0 Recon + baseline evidence (H0-H6)"] --> M1["M1 R1 substation/RBAC/JWT (H6-H18)"]
+  M1 --> M2["M2 R2 envelope encryption + masking (H18-H30)"]
+  M2 --> M3["M3 R3 webhook trust + immutable audit (H30-H44)"]
+  M3 --> M4["M4 R4 holds/retention/export/erasure/review/scan (H44-H58)"]
+  M4 --> M5["M5 regression + mutation + evidence freeze (H58-H72)"]
+  M1 --> M3
+  M2 --> M4
+  M0 --> AC6["AC6 sources + licenses"]
+  M1 --> AC1["AC1 environment"]
+  M1 --> AC2["AC2 reference passes / empty fails"]
+  M5 --> AC3["AC3 mutation testing"]
+  M5 --> AC4["AC4 milestones + dependency graph"]
+  M5 --> AC5["AC5 model trial + anti-cheat audit"]

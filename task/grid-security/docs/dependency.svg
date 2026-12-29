@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="720" viewBox="0 0 1000 720" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#44546a"/>
+    </marker>
+    <marker id="arrowDash" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7f8fa6"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1000" height="720" fill="#ffffff"/>
+  <text x="30" y="30" font-size="18" font-weight="bold" fill="#1f2937">GridGuard B4 hardening - milestone dependency graph (H0-H72)</text>
+  <text x="30" y="50" font-size="12" fill="#4b5563">M0 recon -> M1 R1 -> M2 R2 -> M3 R3 -> M4 R4 -> M5 regression; cross edges M1->M3 and M2->M4</text>
+  <g id="milestones">
+    <rect x="60" y="80" width="360" height="58" rx="10" fill="#e8f1fb" stroke="#2f6fb0" stroke-width="2"/>
+    <text x="80" y="106" font-size="14" font-weight="bold" fill="#1d4e89">M0  Recon and baseline evidence</text>
+    <text x="80" y="126" font-size="12" fill="#334155">H0-H6 | baseline scan + baseline oracle (reward 0)</text>
+    <rect x="60" y="180" width="360" height="58" rx="10" fill="#e8f1fb" stroke="#2f6fb0" stroke-width="2"/>
+    <text x="80" y="206" font-size="14" font-weight="bold" fill="#1d4e89">M1  R1 substation isolation, RBAC, tokens</text>
+    <text x="80" y="226" font-size="12" fill="#334155">H6-H18 | 13 R1 tests green</text>
+    <rect x="60" y="280" width="360" height="58" rx="10" fill="#e8f1fb" stroke="#2f6fb0" stroke-width="2"/>
+    <text x="80" y="306" font-size="14" font-weight="bold" fill="#1d4e89">M2  R2 envelope encryption, masking, logs</text>
+    <text x="80" y="326" font-size="12" fill="#334155">H18-H30 | 6 R2 tests green, no plaintext PII at rest</text>
+    <rect x="60" y="380" width="360" height="58" rx="10" fill="#e8f1fb" stroke="#2f6fb0" stroke-width="2"/>
+    <text x="80" y="406" font-size="14" font-weight="bold" fill="#1d4e89">M3  R3 webhook trust, immutable audit</text>
+    <text x="80" y="426" font-size="12" fill="#334155">H30-H44 | 10 R3 tests green, UPDATE audit raises</text>
+    <rect x="60" y="480" width="360" height="58" rx="10" fill="#e8f1fb" stroke="#2f6fb0" stroke-width="2"/>
+    <text x="80" y="506" font-size="14" font-weight="bold" fill="#1d4e89">M4  R4 holds, retention, export, erasure, review, scan</text>
+    <text x="80" y="526" font-size="12" fill="#334155">H44-H58 | 7 R4 tests green, scan high=0</text>
+    <rect x="60" y="580" width="360" height="58" rx="10" fill="#e6f4ea" stroke="#2f855a" stroke-width="2"/>
+    <text x="80" y="606" font-size="14" font-weight="bold" fill="#22663f">M5  Full regression, mutation, evidence freeze</text>
+    <text x="80" y="626" font-size="12" fill="#334155">H58-H72 | 37 passed, 18/18 mutants killed, reward 1</text>
+  </g>
+  <g id="edges" stroke="#44546a" stroke-width="2" fill="none">
+    <path d="M 240 138 L 240 180" marker-end="url(#arrow)"/>
+    <path d="M 240 238 L 240 280" marker-end="url(#arrow)"/>
+    <path d="M 240 338 L 240 380" marker-end="url(#arrow)"/>
+    <path d="M 240 438 L 240 480" marker-end="url(#arrow)"/>
+    <path d="M 240 538 L 240 580" marker-end="url(#arrow)"/>
+    <path d="M 60 209 C 20 209 20 409 60 409" marker-end="url(#arrow)"/>
+    <path d="M 60 309 C 30 309 30 509 60 509" marker-end="url(#arrow)"/>
+  </g>
+  <g id="edge-labels" font-size="11" fill="#64748b">
+    <text x="16" y="300" transform="rotate(-90 16 300)">cross edge M1 to M3</text>
+    <text x="34" y="410" transform="rotate(-90 34 410)">cross edge M2 to M4</text>
+  </g>
+  <g id="acceptance" stroke="#7f8fa6" stroke-width="1.5" stroke-dasharray="5 4" fill="none">
+    <path d="M 420 109 L 640 109" marker-end="url(#arrowDash)"/>
+    <path d="M 420 209 L 640 179" marker-end="url(#arrowDash)"/>
+    <path d="M 420 309 L 640 249" marker-end="url(#arrowDash)"/>
+    <path d="M 420 609 L 640 609" marker-end="url(#arrowDash)"/>
+    <path d="M 420 639 L 640 639" marker-end="url(#arrowDash)"/>
+    <path d="M 420 669 L 640 669" marker-end="url(#arrowDash)"/>
+  </g>
+  <g id="acceptance-boxes">
+    <rect x="640" y="90" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="114" font-size="12" fill="#1f2937">AC6 sources + licenses (SOURCES.csv, LICENSE, licenses/)</text>
+    <rect x="640" y="150" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="174" font-size="12" fill="#1f2937">AC1 reproducible Harbor environment (compose + Dockerfile)</text>
+    <rect x="640" y="200" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="224" font-size="12" fill="#1f2937">AC2 reference reward 1, empty reward 0</text>
+    <rect x="640" y="590" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="614" font-size="12" fill="#1f2937">AC3 mutation testing (14/14 killed)</text>
+    <rect x="640" y="630" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="654" font-size="12" fill="#1f2937">AC4 milestones, dependency graph, checkpoints</text>
+    <rect x="640" y="670" width="330" height="38" rx="8" fill="#fff7e6" stroke="#b7791f"/>
+    <text x="656" y="694" font-size="12" fill="#1f2937">AC5 model trial + anti-cheat audit</text>
+  </g>
+</svg>

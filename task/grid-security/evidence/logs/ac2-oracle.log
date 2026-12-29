@@ -1,0 +1,93 @@
+#1 [internal] load local bake definitions
+#1 reading from stdin 607B 0.0s done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 473B 0.0s done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.11-slim
+#3 DONE 2.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 69B done
+#4 DONE 0.0s
+
+#5 [1/6] FROM docker.io/library/python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
+#5 resolve docker.io/library/python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d 0.0s done
+#5 DONE 0.0s
+
+#6 [internal] load build context
+#6 transferring context: 112.68kB 0.0s done
+#6 DONE 0.1s
+
+#7 [2/6] WORKDIR /app
+#7 CACHED
+
+#8 [3/6] COPY requirements.txt /app/requirements.txt
+#8 CACHED
+
+#9 [4/6] RUN pip install --no-cache-dir -r /app/requirements.txt
+#9 CACHED
+
+#10 [5/6] COPY gridsvc /app/gridsvc
+#10 CACHED
+
+#11 [6/6] RUN mkdir -p /app/exports /logs/verifier
+#11 CACHED
+
+#12 exporting to image
+#12 exporting layers 0.0s done
+#12 exporting manifest sha256:7cc4b342e3f2b53ca8bca1474d06ed36f35de5361de7e3e670a128a9d30d42e4 done
+#12 exporting config sha256:9488a6926ebec654489bea53a0a24d0f6cdb7d12a86bc8babb465ca0770b3297 done
+#12 exporting attestation manifest sha256:c4cb01ccf1588d9995dfa210e61097eeba99d81bf7dbebfad99d74febf7412b9 0.0s done
+#12 exporting manifest list sha256:7f095afcf9b487f3fa0150bd779163acc6e8e5f81aabb7730326620028f2b76d 0.0s done
+#12 naming to docker.io/library/grid17256-app:latest
+#12 naming to docker.io/library/grid17256-app:latest done
+#12 unpacking to docker.io/library/grid17256-app:latest 0.0s done
+#12 DONE 0.2s
+
+#13 resolving provenance for metadata file
+#13 DONE 0.0s
+ Image grid17256-app Building 
+ Image grid17256-app Built 
+reference solution applied to /app/gridsvc
+.....................................                                    [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/starlette/testclient.py:40
+  /usr/local/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-r5o414te'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-ayrk5fje'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+37 passed, 3 warnings in 80.58s (0:01:20)
+
+ Network grid17256_default Creating 
+ Network grid17256_default Created 
+ Container grid17256-redis-1 Creating 
+ Container grid17256-db-1 Creating 
+ Container grid17256-redis-1 Created 
+ Container grid17256-db-1 Created 
+ Container grid17256-redis-1 Starting 
+ Container grid17256-db-1 Starting 
+ Container grid17256-redis-1 Started 
+ Container grid17256-db-1 Started 
+ Container grid17256-db-1 Waiting 
+ Container grid17256-redis-1 Waiting 
+ Container grid17256-redis-1 Healthy 
+ Container grid17256-db-1 Healthy 
+ Container grid17256-app-run-472251985f14 Creating 
+ Container grid17256-app-run-472251985f14 Created 
+
+=== grading summary ===
+variant=reference
+pytest_exit=0
+reward=1
+elapsed_seconds=99.3

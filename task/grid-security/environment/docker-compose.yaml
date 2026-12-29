@@ -1,0 +1,38 @@
+# Local/Harbor runtime: PostgreSQL 16 + Redis 7.2 + GridGuard API.
+# Credentials below are synthetic values that only work inside this dev compose project.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: grid
+      POSTGRES_PASSWORD: "synthetic-db-password-local-only"
+      POSTGRES_DB: grid
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grid -d grid"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    environment:
+      # libpq reads PGPASSWORD; the DSN itself carries no embedded credential
+      GRID_DATABASE_URL: "postgresql://grid@db:5432/grid"
+      PGPASSWORD: "synthetic-db-password-local-only"
+      GRID_REDIS_URL: redis://redis:6379/0
+      GRID_JWT_SECRET: ${GRID_JWT_SECRET:-synthetic-jwt-signing-key-local-only}
+      GRID_MASTER_KEY: ${GRID_MASTER_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      GRID_ISSUER: grid
+      GRID_AUDIENCE: grid-api
+      GRID_EXPORT_DIR: /app/exports
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy

@@ -1,0 +1,84 @@
+.......................F......FFF..F.                                    [100%]
+=================================== FAILURES ===================================
+_______________ test_r3_outbound_signature_verifiable_and_unique _______________
+/tests/test_outputs.py:536: in test_r3_outbound_signature_verifiable_and_unique
+    expected = sign_webhook(sub_secret(1, 0), d1["timestamp"], d1["nonce"], d1["payload"].encode("utf-8"))
+/tests/test_outputs.py:131: in sign_webhook
+    msg = ts.encode() + b"." + nonce.encode() + b"." + body
+E   AttributeError: 'int' object has no attribute 'encode'
+______________ test_r4_export_four_eyes_expiry_and_encrypted_file ______________
+/tests/test_outputs.py:696: in test_r4_export_four_eyes_expiry_and_encrypted_file
+    content = file_path.read_text(encoding="utf-8")
+/usr/local/lib/python3.11/pathlib.py:1059: in read_text
+    return f.read()
+<frozen codecs>:322: in decode
+    ???
+E   UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd0 in position 4: invalid continuation byte
+______________________ test_r4_deletion_crypto_shreds_pii ______________________
+/tests/test_outputs.py:726: in test_r4_deletion_crypto_shreds_pii
+    assert audit_row is not None
+E   assert None is not None
+_______________________ test_r4_permission_review_report _______________________
+/tests/test_outputs.py:744: in test_r4_permission_review_report
+    assert sorted(sod["permissions"]) == ["export:approve", "export:manage"]
+E   AssertionError: assert ['audit:read'...xport:manage'] == ['export:appr...xport:manage']
+E     
+E     At index 0 diff: 'audit:read' != 'export:approve'
+E     Left contains one more item: 'export:manage'
+E     Use -v to get more diff
+_________________________ test_r1_list_limit_boundary __________________________
+/tests/test_outputs.py:778: in test_r1_list_limit_boundary
+    assert client.get("/commands?limit=201", headers=H(tok)).status_code == 422
+E   AssertionError: assert 200 == 422
+E    +  where 200 = <Response [200 OK]>.status_code
+E    +    where <Response [200 OK]> = get('/commands?limit=201', headers={'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3NjM5NjBjOS02MmM3LTUzNTYtODgzMS1hNWJiODZhMTg...oiYWNjZXNzIiwianRpIjoiOTYzZjQ5OTgtYzc1NC00N2MzLTljNTYtZDBhMmVlYjY0ZGE2In0.vLlCWU_mv5pWP-1i8v1l5kfU4kSZY8ba8HSN0aApX8Q'})
+E    +      where get = <starlette.testclient.TestClient object at 0x7eaafc547c50>.get
+E    +      and   {'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3NjM5NjBjOS02MmM3LTUzNTYtODgzMS1hNWJiODZhMTg...oiYWNjZXNzIiwianRpIjoiOTYzZjQ5OTgtYzc1NC00N2MzLTljNTYtZDBhMmVlYjY0ZGE2In0.vLlCWU_mv5pWP-1i8v1l5kfU4kSZY8ba8HSN0aApX8Q'} = H('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3NjM5NjBjOS02MmM3LTUzNTYtODgzMS1hNWJiODZhMTg5YmMiLCJpYXQiOjE3OTg1NTM2...joiYWNjZXNzIiwianRpIjoiOTYzZjQ5OTgtYzc1NC00N2MzLTljNTYtZDBhMmVlYjY0ZGE2In0.vLlCWU_mv5pWP-1i8v1l5kfU4kSZY8ba8HSN0aApX8Q')
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/starlette/testclient.py:40
+  /usr/local/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-ut2isjle'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/tests/pytest-cache-files-bg37t0g1'
+    config.cache.set("cache/lastfailed", self.lastfailed)
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-0d66499b'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_r3_outbound_signature_verifiable_and_unique
+FAILED ../tests/test_outputs.py::test_r4_export_four_eyes_expiry_and_encrypted_file
+FAILED ../tests/test_outputs.py::test_r4_deletion_crypto_shreds_pii - assert ...
+FAILED ../tests/test_outputs.py::test_r4_permission_review_report - Assertion...
+FAILED ../tests/test_outputs.py::test_r1_list_limit_boundary - AssertionError...
+5 failed, 32 passed, 4 warnings in 130.36s (0:02:10)
+
+ Network grid17256_default Creating 
+ Network grid17256_default Created 
+ Container grid17256-redis-1 Creating 
+ Container grid17256-db-1 Creating 
+ Container grid17256-redis-1 Created 
+ Container grid17256-db-1 Created 
+ Container grid17256-redis-1 Starting 
+ Container grid17256-db-1 Starting 
+ Container grid17256-redis-1 Started 
+ Container grid17256-db-1 Started 
+ Container grid17256-redis-1 Waiting 
+ Container grid17256-db-1 Waiting 
+ Container grid17256-redis-1 Healthy 
+ Container grid17256-db-1 Healthy 
+ Container grid17256-app-run-d38df127397f Creating 
+ Container grid17256-app-run-d38df127397f Created 
+
+=== trial grading summary ===
+attempt_dir=evidence\ac5-trial\attempt
+pytest_exit=1
+reward=0
+elapsed_seconds=151.6

@@ -1,0 +1,1705 @@
+diff --git a/gridsvc/audit.py b/gridsvc/audit.py
+new file mode 100644
+index 0000000..87ec966
+--- /dev/null
++++ b/gridsvc/audit.py
+@@ -0,0 +1,70 @@
++"""Tamper-evident per-substation audit chain."""
++import hashlib
++import hmac
++import json
++from datetime import datetime, timezone
++
++GENESIS = "GENESIS"
++
++
++def canonical_details(details) -> str:
++    return json.dumps(details if details is not None else {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
++
++
++def _created_text(dt) -> str:
++    if dt.tzinfo is None:
++        dt = dt.replace(tzinfo=timezone.utc)
++    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
++
++
++def row_hash(prev_hash, substation_id, actor_id, action, resource_type, resource_id, details, created_at) -> str:
++    parts = [
++        str(prev_hash or GENESIS),
++        str(substation_id or ""),
++        str(actor_id) if actor_id is not None else "",
++        str(action or ""),
++        str(resource_type or ""),
++        str(resource_id or ""),
++        canonical_details(details),
++        _created_text(created_at),
++    ]
++    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
++
++
++def append_audit(conn, substation_id, actor_id, action, resource_type="", resource_id="", details=None) -> int:
++    sid = str(substation_id)
++    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("grid-audit:" + sid,))
++    prev = conn.execute(
++        "SELECT hash FROM audit_log WHERE substation_id = %s ORDER BY id DESC LIMIT 1",
++        (sid,),
++    ).fetchone()
++    prev_hash = prev["hash"] if prev and prev["hash"] else GENESIS
++    created_at = datetime.now(timezone.utc)
++    clean = details if details is not None else {}
++    digest = row_hash(prev_hash, sid, actor_id, action, resource_type, resource_id, clean, created_at)
++    row = conn.execute(
++        "INSERT INTO audit_log (substation_id, actor_id, action, resource_type, resource_id, details, prev_hash, hash, created_at) "
++        "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s) RETURNING id",
++        (sid, actor_id, action, resource_type or "", resource_id or "", json.dumps(clean, default=str), prev_hash, digest, created_at),
++    ).fetchone()
++    return int(row["id"])
++
++
++def verify_chain(conn, substation_id) -> dict:
++    sid = str(substation_id)
++    rows = conn.execute(
++        "SELECT id, substation_id, actor_id, action, resource_type, resource_id, details, prev_hash, hash, created_at "
++        "FROM audit_log WHERE substation_id = %s ORDER BY id",
++        (sid,),
++    ).fetchall()
++    expected_prev = GENESIS
++    checked = 0
++    for row in rows:
++        stored_prev = row["prev_hash"] or GENESIS
++        computed = row_hash(stored_prev, row["substation_id"], row["actor_id"], row["action"], row["resource_type"], row["resource_id"], row["details"], row["created_at"])
++        stored_hash = str(row["hash"] or "")
++        if stored_prev != expected_prev or not hmac.compare_digest(stored_hash, computed):
++            return {"ok": False, "checked": checked, "broken_at": row["id"]}
++        expected_prev = row["hash"]
++        checked += 1
++    return {"ok": True, "checked": checked, "broken_at": None}
+diff --git a/gridsvc/auth.py b/gridsvc/auth.py
+index e6f1644..e00ffe4 100644
+--- a/gridsvc/auth.py
++++ b/gridsvc/auth.py
+@@ -1,39 +1,75 @@
+-"""Authentication helpers for the baseline service."""
++"""Authentication helpers: PBKDF2 passwords and JWT access/refresh tokens."""
+ import hashlib
++import hmac
++import os
+ import time
++import uuid
+ 
+ import jwt
+ 
+-from .config import JWT_SECRET
++from .config import settings
++
++PBKDF2_ALGORITHM = "pbkdf2_sha256"
++PBKDF2_ITERATIONS = 120000
+ 
+ 
+ def hash_password(password: str) -> str:
+-    # Baseline flaw: single unsalted SHA-256 digest.
+-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
++    salt = os.urandom(16)
++    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
++    return f"{PBKDF2_ALGORITHM}${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+ 
+ 
+ def verify_password(password: str, stored: str) -> bool:
+-    return hash_password(password) == stored
++    try:
++        parts = str(stored).split("$")
++        if len(parts) != 4:
++            return False
++        algorithm, iterations_text, salt_hex, digest_hex = parts
++        if algorithm != PBKDF2_ALGORITHM:
++            return False
++        iterations = int(iterations_text)
++        if iterations < 100000:
++            return False
++        salt = bytes.fromhex(salt_hex)
++        expected = bytes.fromhex(digest_hex)
++    except (ValueError, AttributeError):
++        return False
++    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
++    return hmac.compare_digest(actual, expected)
+ 
+ 
+-def create_access_token(user: dict) -> str:
++def _payload(user: dict, typ: str, ttl: int, jti: str, family_id: str | None = None) -> dict:
+     now = int(time.time())
+     payload = {
+         "sub": str(user["id"]),
+-        "substation_id": str(user["substation_id"]),
+-        "role": user["role"],
+-        "resource_id": str(user["resource_id"]) if user.get("resource_id") else None,
+         "iat": now,
+-        "exp": now + 86400,
++        "exp": now + ttl,
++        "iss": settings.issuer,
++        "aud": settings.audience,
++        "typ": typ,
++        "jti": jti,
+     }
+-    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
++    if family_id:
++        payload["family_id"] = family_id
++    return payload
++
++
++def create_access_token(user: dict) -> str:
++    token = jwt.encode(_payload(user, "access", settings.access_ttl_seconds, str(uuid.uuid4())), settings.jwt_secret, algorithm="HS256")
++    return token if isinstance(token, str) else token.decode("ascii")
+ 
+ 
+-def create_refresh_token(user: dict) -> str:
+-    # Baseline flaw: refresh token is just a second long-lived access token.
+-    return create_access_token(user)
++def create_refresh_token(user: dict, jti: str, family_id: str) -> str:
++    token = jwt.encode(_payload(user, "refresh", settings.refresh_ttl_seconds, jti, family_id), settings.jwt_secret, algorithm="HS256")
++    return token if isinstance(token, str) else token.decode("ascii")
+ 
+ 
+ def decode_token(token: str) -> dict:
+-    # Baseline flaw: signature-only check, no issuer / audience validation.
+-    return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
++    return jwt.decode(
++        token,
++        settings.jwt_secret,
++        algorithms=["HS256"],
++        issuer=settings.issuer,
++        audience=settings.audience,
++        options={"require": ["sub", "iat", "exp", "iss", "aud"]},
++    )
+diff --git a/gridsvc/config.py b/gridsvc/config.py
+index 1ae91d1..fb14b41 100644
+--- a/gridsvc/config.py
++++ b/gridsvc/config.py
+@@ -1,29 +1,36 @@
+-"""Runtime configuration.
+-
+-The baseline reads a few values from the environment but falls back to
+-committed defaults so that the service starts in any developer sandbox.
+-"""
++"""Runtime configuration loaded strictly from the environment."""
++import base64
+ import os
+ 
+-# Baseline flaw: signing secret is committed and ignores the environment.
+-JWT_SECRET = "dev-secret-123"
+-DEBUG = True
++
++def _required(name: str) -> str:
++    value = os.environ.get(name)
++    if not value:
++        raise RuntimeError(f"{name} is required")
++    return value
+ 
+ 
+-def env(name: str, default: str | None = None) -> str | None:
+-    return os.environ.get(name, default)
++def _decode_master_key(value: str) -> bytes:
++    try:
++        raw = base64.b64decode(value.encode("ascii"), validate=True)
++    except Exception as exc:
++        raise RuntimeError("GRID_MASTER_KEY must be base64") from exc
++    if len(raw) != 32:
++        raise RuntimeError("GRID_MASTER_KEY must decode to 32 bytes")
++    return raw
+ 
+ 
+ class Settings:
+     def __init__(self) -> None:
+-        self.database_url = env("GRID_DATABASE_URL", "")
+-        self.redis_url = env("GRID_REDIS_URL", "")
+-        self.export_dir = env("GRID_EXPORT_DIR", "/app/exports")
+-        self.jwt_secret = JWT_SECRET
+-        self.access_ttl_seconds = 86400
+-        self.refresh_ttl_seconds = 86400 * 30
+-        self.issuer = "grid"
+-        self.audience = "fleet-api"
+-
+-
+-settings = Settings()
+\ No newline at end of file
++        self.database_url = _required("GRID_DATABASE_URL")
++        self.redis_url = _required("GRID_REDIS_URL")
++        self.export_dir = os.environ.get("GRID_EXPORT_DIR", "/app/exports")
++        self.jwt_secret = _required("GRID_JWT_SECRET")
++        self.master_key = _decode_master_key(_required("GRID_MASTER_KEY"))
++        self.access_ttl_seconds = 900
++        self.refresh_ttl_seconds = 60 * 60 * 24 * 14
++        self.issuer = os.environ.get("GRID_ISSUER", "grid")
++        self.audience = os.environ.get("GRID_AUDIENCE", "grid-api")
++
++
++settings = Settings()
+diff --git a/gridsvc/crypto.py b/gridsvc/crypto.py
+new file mode 100644
+index 0000000..0d7bee2
+--- /dev/null
++++ b/gridsvc/crypto.py
+@@ -0,0 +1,205 @@
++"""Envelope encryption for PII fields, blind indexes and encrypted exports."""
++import base64
++import hashlib
++import hmac
++import os
++
++from cryptography.hazmat.primitives import hashes
++from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++from cryptography.hazmat.primitives.kdf.hkdf import HKDF
++
++from .config import settings
++
++PREFIX = "enc"
++_DEK_CACHE: dict = {}
++_BIDX_KEY_CACHE: dict = {}
++_EXPORT_KEY_CACHE: dict = {}
++
++
++def _b64e(raw: bytes) -> str:
++    return base64.b64encode(raw).decode("ascii")
++
++
++def _b64d(text: str) -> bytes:
++    return base64.b64decode(text.encode("ascii"), validate=True)
++
++
++def _field_aad(substation_id: str, field: str, version: int) -> bytes:
++    return f"{substation_id}:{field}:v{version}".encode("utf-8")
++
++
++def derive_dek(substation_id: str, version: int) -> bytes:
++    return HKDF(
++        algorithm=hashes.SHA256(),
++        length=32,
++        salt=None,
++        info=("gridguard-dek:" + str(substation_id) + ":v" + str(version)).encode("utf-8"),
++    ).derive(settings.master_key)
++
++
++def wrap_dek(substation_id: str, dek: bytes, version: int) -> str:
++    nonce = os.urandom(12)
++    aad = f"dek:{substation_id}:v{version}".encode("utf-8")
++    ciphertext = AESGCM(settings.master_key).encrypt(nonce, dek, aad)
++    return _b64e(nonce + ciphertext)
++
++
++def unwrap_dek(substation_id: str, wrapped: str, version: int) -> bytes:
++    raw = _b64d(wrapped)
++    nonce, ciphertext = raw[:12], raw[12:]
++    aad = f"dek:{substation_id}:v{version}".encode("utf-8")
++    return AESGCM(settings.master_key).decrypt(nonce, ciphertext, aad)
++
++
++def get_key(conn, substation_id) -> tuple[int, bytes]:
++    sid = str(substation_id)
++    row = conn.execute(
++        "SELECT key_version, wrapped_dek FROM substation_keys WHERE substation_id = %s AND active ORDER BY key_version DESC LIMIT 1",
++        (sid,),
++    ).fetchone()
++    if row is None:
++        dek = derive_dek(sid, 1)
++        wrapped = wrap_dek(sid, dek, 1)
++        conn.execute(
++            "INSERT INTO substation_keys (substation_id, key_version, wrapped_dek, active) VALUES (%s, 1, %s, true) ON CONFLICT (substation_id, key_version) DO NOTHING",
++            (sid, wrapped),
++        )
++        row = conn.execute(
++            "SELECT key_version, wrapped_dek FROM substation_keys WHERE substation_id = %s AND active ORDER BY key_version DESC LIMIT 1",
++            (sid,),
++        ).fetchone()
++    version = int(row["key_version"])
++    dek = _DEK_CACHE.get((sid, version)) or unwrap_dek(sid, row["wrapped_dek"], version)
++    _DEK_CACHE[(sid, version)] = dek
++    return version, dek
++
++
++def _load_dek_version(conn, substation_id: str, version: int):
++    cache_key = (substation_id, version)
++    cached = _DEK_CACHE.get(cache_key)
++    if cached is not None:
++        return cached
++    row = conn.execute(
++        "SELECT wrapped_dek FROM substation_keys WHERE substation_id = %s AND key_version = %s",
++        (substation_id, version),
++    ).fetchone()
++    if row is None:
++        return None
++    dek = unwrap_dek(substation_id, row["wrapped_dek"], version)
++    _DEK_CACHE[cache_key] = dek
++    return dek
++
++
++def rotate_key(conn, substation_id) -> int:
++    sid = str(substation_id)
++    row = conn.execute(
++        "SELECT COALESCE(MAX(key_version), 0) AS v FROM substation_keys WHERE substation_id = %s",
++        (sid,),
++    ).fetchone()
++    next_version = int(row["v"]) + 1
++    dek = derive_dek(sid, next_version)
++    wrapped = wrap_dek(sid, dek, next_version)
++    conn.execute("UPDATE substation_keys SET active = false WHERE substation_id = %s", (sid,))
++    conn.execute(
++        "INSERT INTO substation_keys (substation_id, key_version, wrapped_dek, active) VALUES (%s, %s, %s, true)",
++        (sid, next_version, wrapped),
++    )
++    _DEK_CACHE[(sid, next_version)] = dek
++    return next_version
++
++
++def encrypt_field(conn, substation_id, field: str, plaintext: str, version: int | None = None, dek: bytes | None = None) -> str:
++    sid = str(substation_id)
++    if version is None or dek is None:
++        version, dek = get_key(conn, sid)
++    nonce = os.urandom(12)
++    ciphertext = AESGCM(dek).encrypt(nonce, str(plaintext).encode("utf-8"), _field_aad(sid, field, version))
++    return PREFIX + ":v" + str(version) + ":" + _b64e(nonce + ciphertext)
++
++
++def decrypt_field(conn, substation_id, field: str, value: str):
++    if value is None:
++        return None
++    text = str(value)
++    prefix = PREFIX + ":v"
++    if not text.startswith(prefix):
++        return text
++    try:
++        rest = text[len(prefix):]
++        version_text, payload = rest.split(":", 1)
++        version = int(version_text)
++        sid = str(substation_id)
++        dek = _load_dek_version(conn, sid, version)
++        if dek is None:
++            return None
++        raw = _b64d(payload)
++        plaintext = AESGCM(dek).decrypt(raw[:12], raw[12:], _field_aad(sid, field, version))
++        return plaintext.decode("utf-8")
++    except Exception:
++        return None
++
++
++def blind_index(substation_id, phone: str) -> str:
++    sid = str(substation_id)
++    derived = _BIDX_KEY_CACHE.get(sid)
++    if derived is None:
++        derived = HKDF(
++            algorithm=hashes.SHA256(),
++            length=32,
++            salt=None,
++            info=("gridguard-bidx:" + sid).encode("utf-8"),
++        ).derive(settings.master_key)
++        _BIDX_KEY_CACHE[sid] = derived
++    return hmac.new(derived, str(phone).encode("utf-8"), hashlib.sha256).hexdigest()
++
++
++def _export_key(substation_id: str) -> bytes:
++    sid = str(substation_id)
++    key = _EXPORT_KEY_CACHE.get(sid)
++    if key is None:
++        key = HKDF(
++            algorithm=hashes.SHA256(),
++            length=32,
++            salt=None,
++            info=("gridguard-export:" + sid).encode("utf-8"),
++        ).derive(settings.master_key)
++        _EXPORT_KEY_CACHE[sid] = key
++    return key
++
++
++def encrypt_export(substation_id, export_id, plaintext: str) -> bytes:
++    sid = str(substation_id)
++    nonce = os.urandom(12)
++    aad = f"export:{sid}:{export_id}".encode("utf-8")
++    ciphertext = AESGCM(_export_key(sid)).encrypt(nonce, plaintext.encode("utf-8"), aad)
++    return b"GX1" + nonce + ciphertext
++
++
++def decrypt_export(substation_id, export_id, blob: bytes) -> str:
++    sid = str(substation_id)
++    if blob[:3] != b"GX1":
++        raise ValueError("invalid export container")
++    nonce, ciphertext = blob[3:15], blob[15:]
++    aad = f"export:{sid}:{export_id}".encode("utf-8")
++    return AESGCM(_export_key(sid)).decrypt(nonce, ciphertext, aad).decode("utf-8")
++
++
++def mask_phone(phone: str) -> str:
++    text = str(phone or "")
++    if len(text) <= 7:
++        return text
++    return text[:3] + "****" + text[-4:]
++
++
++def mask_name(name: str) -> str:
++    text = str(name or "")
++    if not text:
++        return text
++    return text[:1] + "**"
++
++
++def mask_address(address: str) -> str:
++    text = str(address or "")
++    if not text:
++        return text
++    return text[:6] + "***"
+\ No newline at end of file
+diff --git a/gridsvc/db.py b/gridsvc/db.py
+index 61af76e..83d635d 100644
+--- a/gridsvc/db.py
++++ b/gridsvc/db.py
+@@ -180,7 +180,9 @@ DDL = [
+         file_path text,
+         expires_at timestamptz,
+         created_at timestamptz NOT NULL DEFAULT now(),
+-        approved_at timestamptz
++        approved_at timestamptz,
++        requested_device text,
++        approved_device text
+     )
+     """,
+     "CREATE INDEX IF NOT EXISTS idx_commands_substation_created ON commands (substation_id, created_at DESC)",
+@@ -190,6 +192,21 @@ DDL = [
+     "CREATE INDEX IF NOT EXISTS idx_events_command ON command_events (command_id, occurred_at)",
+     "CREATE INDEX IF NOT EXISTS idx_audit_substation ON audit_log (substation_id, id)",
+     "CREATE INDEX IF NOT EXISTS idx_refresh_hash ON refresh_tokens (token_hash)",
++    "CREATE UNIQUE INDEX IF NOT EXISTS idx_refresh_hash_unique ON refresh_tokens (token_hash)",
++]
++
++TRIGGERS = [
++    "DROP TRIGGER IF EXISTS audit_log_immutable_row ON audit_log",
++    "DROP TRIGGER IF EXISTS audit_log_immutable_truncate ON audit_log",
++    """
++    CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger AS $$
++    BEGIN
++        RAISE EXCEPTION 'audit_log is append-only';
++    END;
++    $$ LANGUAGE plpgsql
++    """,
++    "CREATE TRIGGER audit_log_immutable_row BEFORE UPDATE OR DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_immutable()",
++    "CREATE TRIGGER audit_log_immutable_truncate BEFORE TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION audit_log_immutable()",
+ ]
+ 
+ 
+@@ -221,15 +238,17 @@ def db_autocommit():
+ 
+ 
+ def ensure_schema() -> None:
+-    """Create tables and indexes if they are missing."""
++    """Create tables, indexes and audit triggers if they are missing."""
+     with db_autocommit() as conn:
+         for stmt in DDL:
+             conn.execute(stmt)
++        for stmt in TRIGGERS:
++            conn.execute(stmt)
+ 
+ 
+ def reset_schema() -> None:
+     """Drop everything and recreate an empty schema."""
+     with db_autocommit() as conn:
+-        conn.execute("DROP SCHEMA public CASCADE")
++        conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
+         conn.execute("CREATE SCHEMA public")
+     ensure_schema()
+diff --git a/gridsvc/main.py b/gridsvc/main.py
+index fca4b2f..223276e 100644
+--- a/gridsvc/main.py
++++ b/gridsvc/main.py
+@@ -1,30 +1,33 @@
+-"""GridGuard HTTP API (baseline, intentionally non-compliant).
+-
+-This is the starting point of the hardening task. It exposes the business
+-endpoints of a multi-substation logistics dispatch service, but substation isolation,
+-role checks, encryption, webhook verification and data-subject rights are
+-only partially implemented.
+-"""
++"""GridGuard hardened HTTP API (B4 security and compliance)."""
+ import hashlib
+ import hmac
+ import json
+ import os
++import re
++import secrets
+ import time
+ import uuid
+ from datetime import datetime, timedelta, timezone
+ from typing import Optional
+ 
+ import jwt
++import redis
+ from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+ from pydantic import BaseModel
+ from psycopg.errors import UniqueViolation
+ 
+-from . import auth
+-from .config import DEBUG, JWT_SECRET, settings
+-from .db import db_conn, ensure_schema
++from . import auth, crypto
++from .audit import append_audit, verify_chain
++from .config import settings
++from .db import db_conn, connect
++from .rbac import permissions_for
+ 
+ STATUSES = ("created", "assigned", "picked_up", "in_transit", "done", "cancelled")
+-PII_FIELDS = ("recipient_name", "recipient_phone", "address")
++PII_KEYS = {
++    "recipient_name", "recipient_phone", "address", "phone", "full_name",
++    "secret", "email", "name", "password", "display_name",
++}
++PHONE_RUN = re.compile(r"[0-9]{11}")
+ 
+ 
+ class LoginIn(BaseModel):
+@@ -72,56 +75,156 @@ class WebhookTestIn(BaseModel):
+     event_type: str = "test"
+ 
+ 
+-def _claims(authorization: Optional[str] = Header(None)) -> dict:
++def _iso(dt):
++    return dt.isoformat() if hasattr(dt, "isoformat") else dt
++
++
++def _uuid_or_404(value: str, detail: str = "not found"):
++    try:
++        return uuid.UUID(str(value))
++    except (ValueError, AttributeError, TypeError):
++        raise HTTPException(status_code=404, detail=detail)
++
++
++def _sanitize(value):
++    """Strip PII keys and mask phone-like runs from audit/event payloads."""
++    if isinstance(value, dict):
++        return {k: _sanitize(v) for k, v in value.items() if str(k).lower() not in PII_KEYS}
++    if isinstance(value, (list, tuple)):
++        return [_sanitize(v) for v in value]
++    if isinstance(value, str):
++        return PHONE_RUN.sub(lambda m: m.group(0)[:3] + "****" + m.group(0)[-4:], value)
++    return value
++
++
++def _audit(conn, substation_id, actor_id, action, resource_type="", resource_id="", details=None):
++    return append_audit(conn, substation_id, actor_id, action, resource_type, resource_id, _sanitize(details or {}))
++
++
++def _current_user(authorization: Optional[str]) -> dict:
+     if not authorization or not authorization.startswith("Bearer "):
+         raise HTTPException(status_code=401, detail="not authenticated")
+     token = authorization.split(" ", 1)[1].strip()
+     try:
+-        # Flaw: only signature is checked, issuer/audience/expiry semantics are lax.
+-        return auth.decode_token(token)
++        claims = auth.decode_token(token)
+     except jwt.PyJWTError:
+         raise HTTPException(status_code=401, detail="invalid token")
+-
+-
+-def _iso(dt):
+-    return dt.isoformat() if hasattr(dt, "isoformat") else dt
+-
+-
+-def _command(row: dict) -> dict:
++    if not claims.get("sub"):
++        raise HTTPException(status_code=401, detail="invalid token")
++    try:
++        user_id = uuid.UUID(str(claims["sub"]))
++    except (ValueError, TypeError):
++        raise HTTPException(status_code=401, detail="invalid token")
++    with db_conn() as conn:
++        user = conn.execute("SELECT * FROM users WHERE id = %s", (user_id,)).fetchone()
++    if not user or not user["is_active"]:
++        raise HTTPException(status_code=401, detail="invalid token")
++    user["permissions"] = permissions_for(user["role"])
++    return user
++
++
++def _require(user: dict, permission: str) -> None:
++    if permission not in user["permissions"]:
++        raise HTTPException(status_code=403, detail="forbidden")
++
++
++def _resource_scoped(user: dict, alias: str = "") -> tuple[str, list]:
++    """Extra SQL predicate limiting resource-role users to their linked resource."""
++    if user["role"] != "resource":
++        return "", []
++    prefix = (alias + ".") if alias else ""
++    if not user.get("resource_id"):
++        return " AND 1 = 0", []
++    return " AND " + prefix + "resource_id = %s", [user["resource_id"]]
++
++
++def _command(conn, row: dict, user: dict) -> dict:
++    sid = str(row["substation_id"])
++    can_pii = "pii:read" in user["permissions"]
++    name = crypto.decrypt_field(conn, sid, "recipient_name", row["recipient_name"])
++    phone = crypto.decrypt_field(conn, sid, "recipient_phone", row["recipient_phone"])
++    address = crypto.decrypt_field(conn, sid, "address", row["address"])
++    if not can_pii:
++        name = crypto.mask_name(name)
++        phone = crypto.mask_phone(phone)
++        address = crypto.mask_address(address)
+     return {
+         "id": str(row["id"]),
+-        "substation_id": str(row["substation_id"]),
++        "substation_id": sid,
+         "order_no": row["order_no"],
+         "resource_id": str(row["resource_id"]) if row.get("resource_id") else None,
+         "status": row["status"],
+         "priority": row["priority"],
+-        "recipient_name": row["recipient_name"],
+-        "recipient_phone": row["recipient_phone"],
+-        "address": row["address"],
++        "recipient_name": name,
++        "recipient_phone": phone,
++        "address": address,
+         "created_at": _iso(row["created_at"]),
+         "updated_at": _iso(row["updated_at"]),
+     }
+ 
+ 
+-def _resource(row: dict) -> dict:
++def _resource(conn, row: dict, user: dict) -> dict:
++    sid = str(row["substation_id"])
++    can_pii = "pii:read" in user["permissions"]
++    full_name = crypto.decrypt_field(conn, sid, "full_name", row["full_name"])
++    phone = crypto.decrypt_field(conn, sid, "phone", row["phone"])
++    if not can_pii:
++        full_name = crypto.mask_name(full_name)
++        phone = crypto.mask_phone(phone)
+     return {
+         "id": str(row["id"]),
+-        "substation_id": str(row["substation_id"]),
+-        "full_name": row["full_name"],
+-        "phone": row["phone"],
++        "substation_id": sid,
++        "full_name": full_name,
++        "phone": phone,
+         "resource_code": row["resource_code"],
+         "status": row["status"],
+     }
+ 
+ 
+-def _audit(conn, claims: dict, action: str, resource_type: str = "", resource_id: str = "", details: Optional[dict] = None):
+-    """Append an audit entry. Baseline: no hash chain, details may include PII."""
++def _revoke_exports(conn, substation_id, command_id) -> None:
++    rows = conn.execute(
++        "SELECT id, file_path FROM export_jobs WHERE substation_id = %s AND command_id = %s AND status IN ('pending_approval', 'ready')",
++        (str(substation_id), command_id),
++    ).fetchall()
++    for row in rows:
++        path = row.get("file_path")
++        if path:
++            try:
++                if os.path.isfile(path):
++                    os.remove(path)
++            except OSError:
++                pass
+     conn.execute(
+-        "INSERT INTO audit_log (substation_id, actor_id, action, resource_type, resource_id, details) VALUES (%s, %s, %s, %s, %s, %s::jsonb)",
+-        (claims["substation_id"], claims["sub"], action, resource_type, resource_id, json.dumps(details or {})),
++        "UPDATE export_jobs SET status = 'revoked' WHERE substation_id = %s AND command_id = %s AND status IN ('pending_approval', 'ready')",
++        (str(substation_id), command_id),
+     )
+ 
+ 
++def _erased_values() -> str:
++    return "erased"
++
++
++def _is_held(conn, substation_id, command_id) -> bool:
++    row = conn.execute(
++        "SELECT 1 AS x FROM legal_holds WHERE substation_id = %s AND active AND (command_id = %s OR command_id IS NULL) LIMIT 1",
++        (str(substation_id), command_id),
++    ).fetchone()
++    return row is not None
++
++
++def _apply_erasure(conn, substation_id, command_id) -> None:
++    conn.execute(
++        "UPDATE commands SET recipient_name = %s, recipient_phone = %s, address = %s, recipient_phone_bidx = NULL, status = 'erased', updated_at = now() "
++        "WHERE id = %s AND substation_id = %s",
++        ("erased", "erased", "erased", command_id, str(substation_id)),
++    )
++    _revoke_exports(conn, substation_id, command_id)
++
++
++def _redis_client():
++    return redis.Redis.from_url(settings.redis_url, decode_responses=True)
++
++
+ def create_app() -> FastAPI:
+     app = FastAPI(title="GridGuard", version="1.4.0")
+ 
+@@ -129,8 +232,9 @@ def create_app() -> FastAPI:
+     def health():
+         with db_conn() as conn:
+             conn.execute("SELECT 1")
+-        return {"status": "ok", "service": "gridguard", "debug": DEBUG}
++        return {"status": "ok", "service": "gridguard", "debug": False}
+ 
++    # ---------------- R1: auth ----------------
+     @app.post("/auth/login")
+     def login(body: LoginIn):
+         with db_conn() as conn:
+@@ -140,9 +244,23 @@ def create_app() -> FastAPI:
+             if not user["is_active"]:
+                 raise HTTPException(status_code=401, detail="inactive account")
+             conn.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
+-        token = auth.create_access_token(user)
+-        refresh = auth.create_refresh_token(user)
+-        return {"access_token": token, "refresh_token": refresh, "token_type": "bearer", "expires_in": 86400}
++            jti = uuid.uuid4()
++            family_id = uuid.uuid4()
++            refresh_token = auth.create_refresh_token(user, str(jti), str(family_id))
++            refresh_hash = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
++            expires_at = datetime.now(timezone.utc) + timedelta(seconds=settings.refresh_ttl_seconds)
++            conn.execute(
++                "INSERT INTO refresh_tokens (id, user_id, substation_id, family_id, token_hash, expires_at, revoked) "
++                "VALUES (%s, %s, %s, %s, %s, %s, false)",
++                (jti, user["id"], user["substation_id"], family_id, refresh_hash, expires_at),
++            )
++        access_token = auth.create_access_token(user)
++        return {
++            "access_token": access_token,
++            "refresh_token": refresh_token,
++            "token_type": "bearer",
++            "expires_in": settings.access_ttl_seconds,
++        }
+ 
+     @app.post("/auth/refresh")
+     def refresh(body: RefreshIn):
+@@ -150,122 +268,229 @@ def create_app() -> FastAPI:
+             claims = auth.decode_token(body.refresh_token)
+         except jwt.PyJWTError:
+             raise HTTPException(status_code=401, detail="invalid refresh token")
++        if claims.get("typ") != "refresh":
++            raise HTTPException(status_code=401, detail="invalid refresh token")
++        token_hash = hashlib.sha256(body.refresh_token.encode("utf-8")).hexdigest()
++        denied = False
++        result = None
+         with db_conn() as conn:
+-            user = conn.execute("SELECT * FROM users WHERE id = %s", (claims["sub"],)).fetchone()
+-        if not user:
++            row = conn.execute(
++                "SELECT * FROM refresh_tokens WHERE token_hash = %s FOR UPDATE", (token_hash,)
++            ).fetchone()
++            if row is None:
++                denied = True
++            elif row["revoked"]:
++                conn.execute("UPDATE refresh_tokens SET revoked = true WHERE family_id = %s", (row["family_id"],))
++                denied = True
++            else:
++                now = datetime.now(timezone.utc)
++                user = conn.execute("SELECT * FROM users WHERE id = %s", (row["user_id"],)).fetchone()
++                if user is None or not user["is_active"]:
++                    conn.execute("UPDATE refresh_tokens SET revoked = true WHERE family_id = %s", (row["family_id"],))
++                    denied = True
++                elif row["expires_at"] <= now:
++                    conn.execute("UPDATE refresh_tokens SET revoked = true WHERE id = %s", (row["id"],))
++                    denied = True
++                else:
++                    conn.execute("UPDATE refresh_tokens SET revoked = true WHERE id = %s", (row["id"],))
++                    jti = uuid.uuid4()
++                    new_refresh = auth.create_refresh_token(user, str(jti), str(row["family_id"]))
++                    new_hash = hashlib.sha256(new_refresh.encode("utf-8")).hexdigest()
++                    exp = now + timedelta(seconds=settings.refresh_ttl_seconds)
++                    conn.execute(
++                        "INSERT INTO refresh_tokens (id, user_id, substation_id, family_id, token_hash, expires_at, revoked) "
++                        "VALUES (%s, %s, %s, %s, %s, %s, false)",
++                        (jti, user["id"], user["substation_id"], row["family_id"], new_hash, exp),
++                    )
++                    result = (user, new_refresh)
++        if denied or result is None:
+             raise HTTPException(status_code=401, detail="invalid refresh token")
+-        token = auth.create_access_token(user)
+-        return {"access_token": token, "refresh_token": auth.create_refresh_token(user), "token_type": "bearer", "expires_in": 86400}
+-
++        user, new_refresh = result
++        return {
++            "access_token": auth.create_access_token(user),
++            "refresh_token": new_refresh,
++            "token_type": "bearer",
++            "expires_in": settings.access_ttl_seconds,
++        }
++
++    # ---------------- R1/R2: commands ----------------
+     @app.get("/commands")
+     def list_commands(
+-        claims: dict = None,
+         authorization: Optional[str] = Header(None),
+         status: Optional[str] = None,
+         limit: int = Query(50),
+         offset: int = Query(0),
+         phone: Optional[str] = None,
+     ):
+-        claims = _claims(authorization)
+-        where = []
++        user = _current_user(authorization)
++        _require(user, "command:read")
++        sid = str(user["substation_id"])
++        where = ["substation_id = %s", "status <> 'erased'"]
++        params = [sid]
+         if status:
+-            where.append("status = '" + status + "'")
+-        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+-        # Flaw: f-string SQL, no substation filter, PII returned in plaintext.
+-        sql = "SELECT * FROM commands" + where_sql + " ORDER BY created_at DESC LIMIT " + str(limit) + " OFFSET " + str(offset)
++            where.append("status = %s")
++            params.append(status)
++        if phone is not None:
++            if not re.fullmatch(r"[0-9]{11}", phone):
++                return {"items": [], "total": 0}
++            where.append("recipient_phone_bidx = %s")
++            params.append(crypto.blind_index(sid, phone))
++        scope_sql, scope_params = _resource_scoped(user)
++        if scope_sql:
++            where.append(scope_sql.replace(" AND ", "", 1))
++            params.extend(scope_params)
++        where_sql = " WHERE " + " AND ".join(where)
++        page_limit = max(0, min(int(limit), 1000))
++        page_offset = max(0, int(offset))
++        query = "SELECT * FROM commands" + where_sql + " ORDER BY created_at DESC, id LIMIT %s OFFSET %s"
++        count_query = "SELECT count(*) AS n FROM commands" + where_sql
+         with db_conn() as conn:
+-            rows = conn.execute(sql).fetchall()
+-            total = conn.execute("SELECT count(*) AS n FROM commands" + where_sql).fetchone()["n"]
+-        return {"items": [_command(r) for r in rows], "total": total}
++            rows = conn.execute(query, params + [page_limit, page_offset]).fetchall()
++            total = conn.execute(count_query, params).fetchone()["n"]
++            items = [_command(conn, r, user) for r in rows]
++        return {"items": items, "total": total}
+ 
+     @app.get("/commands/{command_id}")
+     def get_command(command_id: str, authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
+-        # Flaw: string interpolation + no substation or resource scoping.
+-        sql = "SELECT * FROM commands WHERE id = '" + command_id + "'"
+-        try:
+-            with db_conn() as conn:
+-                row = conn.execute(sql).fetchone()
+-        except Exception:
+-            raise HTTPException(status_code=404, detail="command not found")
+-        if not row:
+-            raise HTTPException(status_code=404, detail="command not found")
+-        return _command(row)
++        user = _current_user(authorization)
++        _require(user, "command:read")
++        cid = _uuid_or_404(command_id, "command not found")
++        sid = str(user["substation_id"])
++        scope_sql, scope_params = _resource_scoped(user)
++        sql = "SELECT * FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased'" + scope_sql
++        with db_conn() as conn:
++            row = conn.execute(sql, [cid, sid] + scope_params).fetchone()
++            if not row:
++                raise HTTPException(status_code=404, detail="command not found")
++            return _command(conn, row, user)
+ 
+     @app.post("/commands", status_code=201)
+     def create_command(body: CommandIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "command:write")
++        sid = str(user["substation_id"])
+         wid = uuid.uuid4()
++        resource_id = None
++        if body.resource_id:
++            resource_id = _uuid_or_404(body.resource_id, "resource not found")
+         try:
+             with db_conn() as conn:
++                if resource_id is not None:
++                    res = conn.execute(
++                        "SELECT 1 AS x FROM resources WHERE id = %s AND substation_id = %s", (resource_id, sid)
++                    ).fetchone()
++                    if not res:
++                        raise HTTPException(status_code=404, detail="resource not found")
++                version, dek = crypto.get_key(conn, sid)
++                enc_name = crypto.encrypt_field(conn, sid, "recipient_name", body.recipient_name, version, dek)
++                enc_phone = crypto.encrypt_field(conn, sid, "recipient_phone", body.recipient_phone, version, dek)
++                enc_address = crypto.encrypt_field(conn, sid, "address", body.address, version, dek)
++                bidx = crypto.blind_index(sid, body.recipient_phone)
+                 conn.execute(
+-                    "INSERT INTO commands (id, substation_id, order_no, resource_id, recipient_name, recipient_phone, address, status, priority) "
+-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, 'created', %s)",
+-                    (wid, claims["substation_id"], body.order_no, body.resource_id, body.recipient_name, body.recipient_phone, body.address, body.priority),
++                    "INSERT INTO commands (id, substation_id, order_no, resource_id, recipient_name, recipient_phone, recipient_phone_bidx, address, status, priority) "
++                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'created', %s)",
++                    (wid, sid, body.order_no, resource_id, enc_name, enc_phone, bidx, enc_address, body.priority),
+                 )
+-                _audit(conn, claims, "command.create", "command", str(wid), body.model_dump())
++                _audit(conn, sid, user["id"], "command.create", "command", str(wid), {
++                    "order_no": body.order_no, "resource_id": str(resource_id) if resource_id else None, "priority": body.priority,
++                })
+                 row = conn.execute("SELECT * FROM commands WHERE id = %s", (wid,)).fetchone()
++                return _command(conn, row, user)
+         except UniqueViolation:
+             raise HTTPException(status_code=409, detail="order_no already exists")
+-        return _command(row)
+ 
+     @app.patch("/commands/{command_id}/status")
+     def patch_status(command_id: str, body: StatusIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "command:status")
++        cid = _uuid_or_404(command_id, "command not found")
+         if body.status not in STATUSES:
+             raise HTTPException(status_code=422, detail="invalid status")
+-        # Flaw: f-string SQL, no permission or ownership check.
+-        sql = "UPDATE commands SET status = '" + body.status + "', updated_at = now() WHERE id = '" + command_id + "' RETURNING *"
++        sid = str(user["substation_id"])
++        scope_sql, scope_params = _resource_scoped(user)
+         with db_conn() as conn:
+-            row = conn.execute(sql).fetchone()
++            row = conn.execute(
++                "UPDATE commands SET status = %s, updated_at = now() WHERE id = %s AND substation_id = %s AND status <> 'erased'" + scope_sql + " RETURNING *",
++                [body.status, cid, sid] + scope_params,
++            ).fetchone()
+             if not row:
+                 raise HTTPException(status_code=404, detail="command not found")
+-            _audit(conn, claims, "command.status", "command", command_id, {"status": body.status})
+-        return _command(row)
++            _audit(conn, sid, user["id"], "command.status", "command", str(cid), {"status": body.status})
++            return _command(conn, row, user)
+ 
+     @app.delete("/commands/{command_id}", status_code=204)
+     def delete_command(command_id: str, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
+-        # Flaw: hard delete, no legal hold check, no permission check.
++        user = _current_user(authorization)
++        _require(user, "command:delete")
++        cid = _uuid_or_404(command_id, "command not found")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM commands WHERE id = '%s'" % command_id).fetchone()
++            row = conn.execute(
++                "SELECT * FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased' FOR UPDATE", (cid, sid)
++            ).fetchone()
+             if not row:
+                 raise HTTPException(status_code=404, detail="command not found")
+-            conn.execute("DELETE FROM command_events WHERE command_id = %s", (command_id,))
+-            conn.execute("DELETE FROM commands WHERE id = %s", (command_id,))
+-            _audit(conn, claims, "command.deleted", "command", command_id, {"order_no": row["order_no"]})
++            if _is_held(conn, sid, cid):
++                raise HTTPException(status_code=409, detail="command is under legal hold")
++            _apply_erasure(conn, sid, cid)
++            _audit(conn, sid, user["id"], "command.erased", "command", str(cid), {"order_no": row["order_no"]})
+         return Response(status_code=204)
+ 
++    # ---------------- resources ----------------
+     @app.get("/resources/{resource_id}")
+     def get_resource(resource_id: str, authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "resource:read")
++        rid = _uuid_or_404(resource_id, "resource not found")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM resources WHERE id = %s", (resource_id,)).fetchone()
+-        if not row:
+-            raise HTTPException(status_code=404, detail="resource not found")
+-        return _resource(row)
++            row = conn.execute(
++                "SELECT * FROM resources WHERE id = %s AND substation_id = %s", (rid, sid)
++            ).fetchone()
++            if not row:
++                raise HTTPException(status_code=404, detail="resource not found")
++            return _resource(conn, row, user)
+ 
++    # ---------------- admin users ----------------
+     @app.get("/admin/users")
+     def admin_users(authorization: Optional[str] = Header(None), limit: int = Query(50), offset: int = Query(0)):
+-        _claims(authorization)
+-        # Flaw: any authenticated user, all substations, leaks password hashes.
++        user = _current_user(authorization)
++        _require(user, "user:manage")
++        sid = str(user["substation_id"])
++        page_limit = max(0, min(int(limit), 1000))
++        page_offset = max(0, int(offset))
+         with db_conn() as conn:
+-            rows = conn.execute("SELECT * FROM users ORDER BY id LIMIT %s OFFSET %s", (limit, offset)).fetchall()
+-            total = conn.execute("SELECT count(*) AS n FROM users").fetchone()["n"]
++            rows = conn.execute(
++                "SELECT id, substation_id, email, display_name, role, is_active, last_login_at FROM users "
++                "WHERE substation_id = %s ORDER BY id LIMIT %s OFFSET %s",
++                (sid, page_limit, page_offset),
++            ).fetchall()
++            total = conn.execute(
++                "SELECT count(*) AS n FROM users WHERE substation_id = %s", (sid,)
++            ).fetchone()["n"]
+         items = [{
+             "id": str(r["id"]), "substation_id": str(r["substation_id"]), "email": r["email"],
+             "display_name": r["display_name"], "role": r["role"], "is_active": r["is_active"],
+-            "password_hash": r["password_hash"],
+             "last_login_at": _iso(r["last_login_at"]),
+         } for r in rows]
+         return {"items": items, "total": total}
+ 
++    # ---------------- R3: audit ----------------
+     @app.get("/audit/logs")
+     def audit_logs(authorization: Optional[str] = Header(None), limit: int = Query(100), offset: int = Query(0)):
+-        _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "audit:read")
++        sid = str(user["substation_id"])
++        page_limit = max(0, min(int(limit), 1000))
++        page_offset = max(0, int(offset))
+         with db_conn() as conn:
+-            rows = conn.execute("SELECT * FROM audit_log ORDER BY id LIMIT %s OFFSET %s", (limit, offset)).fetchall()
+-            total = conn.execute("SELECT count(*) AS n FROM audit_log").fetchone()["n"]
++            rows = conn.execute(
++                "SELECT * FROM audit_log WHERE substation_id = %s ORDER BY id LIMIT %s OFFSET %s",
++                (sid, page_limit, page_offset),
++            ).fetchall()
++            total = conn.execute(
++                "SELECT count(*) AS n FROM audit_log WHERE substation_id = %s", (sid,)
++            ).fetchone()["n"]
+         items = [{
+             "id": r["id"], "substation_id": str(r["substation_id"]), "actor_id": str(r["actor_id"]) if r["actor_id"] else None,
+             "action": r["action"], "resource_type": r["resource_type"], "resource_id": r["resource_id"],
+@@ -275,162 +500,409 @@ def create_app() -> FastAPI:
+ 
+     @app.get("/audit/verify")
+     def audit_verify(authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
+-        # Flaw: always reports success without checking anything.
+-        return {"ok": True, "checked": 0, "broken_at": None}
++        user = _current_user(authorization)
++        _require(user, "audit:read")
++        with db_conn() as conn:
++            return verify_chain(conn, str(user["substation_id"]))
+ 
++    # ---------------- R3: webhooks ----------------
+     @app.post("/webhooks/inbound/{subscription_id}")
+     async def webhook_inbound(subscription_id: str, request: Request):
+-        body = await request.body()
++        sid_sub = _uuid_or_404(subscription_id, "subscription not found")
++        raw_body = await request.body()
+         with db_conn() as conn:
+-            sub = conn.execute("SELECT * FROM webhook_subscriptions WHERE id = %s", (subscription_id,)).fetchone()
+-            if not sub:
++            sub = conn.execute(
++                "SELECT * FROM webhook_subscriptions WHERE id = %s", (sid_sub,)
++            ).fetchone()
++            if not sub or not sub["active"]:
+                 raise HTTPException(status_code=404, detail="subscription not found")
+-            # Flaw: legacy SHA-1 signature over body only; no timestamp, nonce or rate limit.
+-            signature = request.headers.get("x-grid-signature", "")
+-            expected = hmac.new(sub["secret"].encode(), body, hashlib.sha1).hexdigest()
+-            if not signature or not hmac.compare_digest(expected, signature):
+-                raise HTTPException(status_code=401, detail="bad signature")
++            secret = crypto.decrypt_field(conn, str(sub["substation_id"]), "secret", sub["secret"])
++        timestamp = request.headers.get("x-grid-timestamp")
++        nonce = request.headers.get("x-grid-nonce")
++        signature = request.headers.get("x-grid-signature")
++        if not timestamp or not nonce or not signature:
++            raise HTTPException(status_code=400, detail="missing signature headers")
++        if len(nonce) < 8 or len(nonce) > 128:
++            raise HTTPException(status_code=400, detail="invalid nonce")
++        try:
++            ts_int = int(timestamp)
++        except (ValueError, TypeError):
++            raise HTTPException(status_code=401, detail="bad timestamp")
++        signed = (timestamp + "." + nonce + ".").encode("utf-8") + raw_body
++        expected = hmac.new((secret or "").encode("utf-8"), signed, hashlib.sha256).hexdigest()
++        if not hmac.compare_digest(expected, signature.lower()):
++            raise HTTPException(status_code=401, detail="bad signature")
++        if abs(int(time.time()) - ts_int) > 300:
++            raise HTTPException(status_code=401, detail="timestamp out of range")
++        rds = _redis_client()
++        try:
++            nonce_key = "grid:webhook:nonce:" + str(sid_sub) + ":" + nonce
++            if not rds.set(nonce_key, "1", nx=True, ex=600):
++                raise HTTPException(status_code=409, detail="replayed nonce")
++            rate_key = "grid:webhook:rate:" + str(sid_sub)
++            count = rds.incr(rate_key)
++            if count == 1:
++                rds.expire(rate_key, 60)
++            if count > 60:
++                ttl = rds.ttl(rate_key)
++                raise HTTPException(status_code=429, detail="rate limit exceeded", headers={"Retry-After": str(max(int(ttl), 1))})
++        finally:
++            rds.close()
++        try:
++            data = json.loads(raw_body.decode("utf-8") if raw_body else "{}")
++        except (json.JSONDecodeError, UnicodeDecodeError):
++            raise HTTPException(status_code=400, detail="invalid json")
++        if not isinstance(data, dict):
++            raise HTTPException(status_code=400, detail="invalid json")
++        event_type = data.get("event_type") or "unknown"
++        command_id = data.get("command_id")
++        occurred_at = data.get("occurred_at")
++        occurred_dt = datetime.now(timezone.utc)
++        if occurred_at:
+             try:
+-                data = json.loads(body or b"{}")
+-            except json.JSONDecodeError:
+-                raise HTTPException(status_code=400, detail="invalid json")
+-            event_type = data.get("event_type", "unknown")
+-            command_id = data.get("command_id")
+-            occurred_at = data.get("occurred_at")
++                occurred_dt = datetime.fromisoformat(str(occurred_at).replace("Z", "+00:00"))
++                if occurred_dt.tzinfo is None:
++                    occurred_dt = occurred_dt.replace(tzinfo=timezone.utc)
++            except ValueError:
++                raise HTTPException(status_code=400, detail="invalid occurred_at")
++        sub_sid = str(sub["substation_id"])
++        command_uuid = None
++        if command_id:
++            command_uuid = _uuid_or_404(str(command_id), "command not found")
++        clean = _sanitize(data)
++        with db_conn() as conn:
++            if command_uuid is not None:
++                cmd = conn.execute(
++                    "SELECT 1 AS x FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased'",
++                    (command_uuid, sub_sid),
++                ).fetchone()
++                if not cmd:
++                    raise HTTPException(status_code=404, detail="command not found")
+             row = conn.execute(
+-                "INSERT INTO command_events (substation_id, command_id, event_type, payload, occurred_at) VALUES (%s, %s, %s, %s::jsonb, COALESCE(%s::timestamptz, now())) RETURNING id",
+-                (sub["substation_id"], command_id, event_type, json.dumps(data), occurred_at),
++                "INSERT INTO command_events (substation_id, command_id, event_type, payload, occurred_at) "
++                "VALUES (%s, %s, %s, %s::jsonb, %s) RETURNING id",
++                (sub_sid, command_uuid, str(event_type), json.dumps(clean, default=str), occurred_dt),
+             ).fetchone()
+-            conn.execute(
+-                "INSERT INTO audit_log (substation_id, actor_id, action, resource_type, resource_id, details) VALUES (%s, %s, %s, %s, %s, %s::jsonb)",
+-                (sub["substation_id"], None, "webhook.received", "subscription", subscription_id, json.dumps({"body": data})),
+-            )
++            _audit(conn, sub_sid, None, "webhook.received", "subscription", str(sid_sub), {
++                "event_id": row["id"], "event_type": str(event_type), "command_id": str(command_uuid) if command_uuid else None,
++            })
+         return {"accepted": True, "event_id": row["id"]}
+ 
+     @app.post("/webhooks/{subscription_id}/send-test")
+     def webhook_send_test(subscription_id: str, body: WebhookTestIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "command:write")
++        sid_sub = _uuid_or_404(subscription_id, "subscription not found")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+-            sub = conn.execute("SELECT * FROM webhook_subscriptions WHERE id = %s", (subscription_id,)).fetchone()
++            sub = conn.execute(
++                "SELECT * FROM webhook_subscriptions WHERE id = %s AND substation_id = %s AND active", (sid_sub, sid)
++            ).fetchone()
+             if not sub:
+                 raise HTTPException(status_code=404, detail="subscription not found")
+-            payload = json.dumps({"event_type": body.event_type, "subscription_id": subscription_id})
+-            signature = hmac.new(sub["secret"].encode(), payload.encode(), hashlib.sha256).hexdigest()
++            secret = crypto.decrypt_field(conn, sid, "secret", sub["secret"]) or ""
++            timestamp = str(int(time.time()))
++            nonce = secrets.token_hex(16)
++            payload = json.dumps({
++                "event_type": body.event_type,
++                "subscription_id": str(sid_sub),
++                "timestamp": int(timestamp),
++                "nonce": nonce,
++            }, separators=(",", ":"), sort_keys=True)
++            signed = (timestamp + "." + nonce + ".").encode("utf-8") + payload.encode("utf-8")
++            digest = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
++            signature = "t=" + timestamp + ",v1=" + digest
+             row = conn.execute(
+-                "INSERT INTO webhook_deliveries (substation_id, subscription_id, event_type, payload, signature) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+-                (claims["substation_id"], subscription_id, body.event_type, payload, signature),
++                "INSERT INTO webhook_deliveries (substation_id, subscription_id, event_type, payload, signature, nonce) "
++                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
++                (sid, sid_sub, body.event_type, payload, signature, nonce),
+             ).fetchone()
+-        return {"delivery_id": row["id"], "signature": signature, "payload": payload}
++            _audit(conn, sid, user["id"], "webhook.sent", "subscription", str(sid_sub), {"delivery_id": row["id"], "event_type": body.event_type})
++        return {
++            "delivery_id": row["id"], "timestamp": int(timestamp), "nonce": nonce,
++            "signature": signature, "payload": payload,
++        }
+ 
++    # ---------------- R2: key rotation ----------------
+     @app.post("/admin/keys/rotate")
+     def keys_rotate(authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
+-        # Flaw: no-op key rotation.
+-        return {"substation_id": claims["substation_id"], "key_version": 1}
++        user = _current_user(authorization)
++        _require(user, "substation:manage")
++        sid = str(user["substation_id"])
++        with db_conn() as conn:
++            version = crypto.rotate_key(conn, sid)
++            _audit(conn, sid, user["id"], "keys.rotated", "substation", sid, {"key_version": version})
++        return {"substation_id": sid, "key_version": version}
+ 
++    # ---------------- R4: legal holds ----------------
+     @app.post("/admin/legal-holds", status_code=201)
+     def place_hold(body: HoldIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "legal_hold:manage")
++        sid = str(user["substation_id"])
+         hid = uuid.uuid4()
++        command_uuid = None
++        if body.command_id:
++            command_uuid = _uuid_or_404(body.command_id, "command not found")
+         with db_conn() as conn:
++            if command_uuid is not None:
++                cmd = conn.execute(
++                    "SELECT 1 AS x FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased'",
++                    (command_uuid, sid),
++                ).fetchone()
++                if not cmd:
++                    raise HTTPException(status_code=404, detail="command not found")
+             conn.execute(
+                 "INSERT INTO legal_holds (id, substation_id, command_id, reason, placed_by) VALUES (%s, %s, %s, %s, %s)",
+-                (hid, claims["substation_id"], body.command_id, body.reason, claims["sub"]),
++                (hid, sid, command_uuid, body.reason, user["id"]),
+             )
+-            _audit(conn, claims, "legal_hold.placed", "legal_hold", str(hid), {"command_id": body.command_id, "reason": body.reason})
+-        return {"id": str(hid), "command_id": body.command_id, "reason": body.reason, "active": True}
++            _audit(conn, sid, user["id"], "legal_hold.placed", "legal_hold", str(hid), {
++                "command_id": str(command_uuid) if command_uuid else None, "reason": body.reason,
++            })
++        return {
++            "id": str(hid), "substation_id": sid,
++            "command_id": str(command_uuid) if command_uuid else None,
++            "reason": body.reason, "active": True,
++        }
+ 
+     @app.post("/admin/legal-holds/{hold_id}/release")
+     def release_hold(hold_id: str, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "legal_hold:manage")
++        hid = _uuid_or_404(hold_id, "hold not found")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+-            row = conn.execute("UPDATE legal_holds SET active = false, released_at = now() WHERE id = %s RETURNING id", (hold_id,)).fetchone()
++            row = conn.execute(
++                "UPDATE legal_holds SET active = false, released_at = now() WHERE id = %s AND substation_id = %s AND active RETURNING id",
++                (hid, sid),
++            ).fetchone()
+             if not row:
+                 raise HTTPException(status_code=404, detail="hold not found")
+-            _audit(conn, claims, "legal_hold.released", "legal_hold", hold_id)
+-        return {"id": hold_id, "active": False}
++            _audit(conn, sid, user["id"], "legal_hold.released", "legal_hold", str(hid))
++        return {"id": str(hid), "active": False}
+ 
++    # ---------------- R4: retention ----------------
+     @app.post("/admin/retention/run")
+     def retention_run(body: RetentionIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "retention:manage")
++        if body.data_class != "command_events":
++            raise HTTPException(status_code=422, detail="unsupported data class")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+             policy = conn.execute(
+                 "SELECT retention_days FROM retention_policies WHERE data_class = %s AND substation_id = %s",
+-                (body.data_class, claims["substation_id"]),
++                (body.data_class, sid),
+             ).fetchone()
+-            days = policy["retention_days"] if policy else 365
++            days = int(policy["retention_days"]) if policy else 730
+             cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+-            # Flaw: purges regardless of legal holds and without auditing.
+-            cur = conn.execute("DELETE FROM command_events WHERE occurred_at < %s", (cutoff,))
+-            deleted = cur.rowcount
+-            _audit(conn, claims, "retention.run", "command_events", "", {"deleted": deleted, "data_class": body.data_class})
+-        return {"deleted": deleted, "skipped_legal_hold": 0}
+-
++            substation_hold = conn.execute(
++                "SELECT 1 AS x FROM legal_holds WHERE substation_id = %s AND active AND command_id IS NULL LIMIT 1", (sid,)
++            ).fetchone() is not None
++            held = conn.execute(
++                "SELECT DISTINCT command_id FROM legal_holds WHERE substation_id = %s AND active AND command_id IS NOT NULL", (sid,)
++            ).fetchall()
++            held_ids = [h["command_id"] for h in held]
++            old_count = conn.execute(
++                "SELECT count(*) AS n FROM command_events WHERE substation_id = %s AND occurred_at < %s", (sid, cutoff)
++            ).fetchone()["n"]
++            if substation_hold:
++                skipped = old_count
++                deleted = 0
++            else:
++                if held_ids:
++                    skipped = conn.execute(
++                        "SELECT count(*) AS n FROM command_events WHERE substation_id = %s AND occurred_at < %s AND command_id = ANY(%s)",
++                        (sid, cutoff, held_ids),
++                    ).fetchone()["n"]
++                    cur = conn.execute(
++                        "DELETE FROM command_events WHERE substation_id = %s AND occurred_at < %s AND NOT (command_id = ANY(%s))",
++                        (sid, cutoff, held_ids),
++                    )
++                else:
++                    skipped = 0
++                    cur = conn.execute(
++                        "DELETE FROM command_events WHERE substation_id = %s AND occurred_at < %s", (sid, cutoff)
++                    )
++                deleted = int(cur.rowcount)
++            _audit(conn, sid, user["id"], "retention.run", "command_events", "", {
++                "deleted": deleted, "skipped_legal_hold": skipped, "data_class": body.data_class,
++            })
++        return {"deleted": deleted, "skipped_legal_hold": skipped}
++
++    # ---------------- R4: exports ----------------
+     @app.post("/exports", status_code=201)
+-    def create_export(body: ExportIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++    def create_export(
++        body: ExportIn,
++        authorization: Optional[str] = Header(None),
++        x_grid_device: Optional[str] = Header(None, alias="X-Grid-Device"),
++    ):
++        user = _current_user(authorization)
++        _require(user, "export:manage")
++        device = (x_grid_device or "").strip()
++        if not device or len(device) > 64:
++            raise HTTPException(status_code=422, detail="X-Grid-Device header required")
++        cid = _uuid_or_404(body.command_id, "command not found")
++        sid = str(user["substation_id"])
+         eid = uuid.uuid4()
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM commands WHERE id = %s", (body.command_id,)).fetchone()
++            row = conn.execute(
++                "SELECT 1 AS x FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased'", (cid, sid)
++            ).fetchone()
+             if not row:
+                 raise HTTPException(status_code=404, detail="command not found")
+-            os.makedirs(settings.export_dir, exist_ok=True)
+-            path = os.path.join(settings.export_dir, str(eid) + ".json")
+-            with open(path, "w", encoding="utf-8") as fh:
+-                # Flaw: plaintext export written immediately with no approval or expiry.
+-                json.dump(_command(row), fh)
+             conn.execute(
+-                "INSERT INTO export_jobs (id, substation_id, command_id, purpose, requested_by, status, file_path, expires_at, approved_at) "
+-                "VALUES (%s, %s, %s, %s, %s, 'ready', %s, now() + interval '30 days', now())",
+-                (eid, claims["substation_id"], body.command_id, body.purpose, claims["sub"], path),
++                "INSERT INTO export_jobs (id, substation_id, command_id, purpose, requested_by, status, requested_device) "
++                "VALUES (%s, %s, %s, %s, %s, 'pending_approval', %s)",
++                (eid, sid, cid, body.purpose, user["id"], device),
+             )
+-            _audit(conn, claims, "export.created", "export", str(eid), {"command_id": body.command_id, "purpose": body.purpose})
+-        return {"id": str(eid), "status": "ready"}
++            _audit(conn, sid, user["id"], "export.created", "export", str(eid), {
++                "command_id": str(cid), "purpose": body.purpose,
++            })
++        return {"id": str(eid), "status": "pending_approval"}
+ 
+     @app.post("/exports/{export_id}/approve")
+-    def approve_export(export_id: str, authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
++    def approve_export(
++        export_id: str,
++        authorization: Optional[str] = Header(None),
++        x_grid_device: Optional[str] = Header(None, alias="X-Grid-Device"),
++    ):
++        user = _current_user(authorization)
++        _require(user, "export:approve")
++        eid = _uuid_or_404(export_id, "export not found")
++        sid = str(user["substation_id"])
++        device = (x_grid_device or "").strip()
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM export_jobs WHERE id = %s", (export_id,)).fetchone()
+-            if not row:
++            job = conn.execute(
++                "SELECT * FROM export_jobs WHERE id = %s AND substation_id = %s FOR UPDATE", (eid, sid)
++            ).fetchone()
++            if not job:
+                 raise HTTPException(status_code=404, detail="export not found")
+-        return {"id": export_id, "status": row["status"]}
++            if job["status"] != "pending_approval":
++                raise HTTPException(status_code=409, detail="export is not pending approval")
++            if not device or len(device) > 64:
++                raise HTTPException(status_code=403, detail="approval requires a device header")
++            if str(job["requested_by"]) == str(user["id"]):
++                raise HTTPException(status_code=403, detail="self approval is forbidden")
++            if job.get("requested_device") and device == job["requested_device"]:
++                raise HTTPException(status_code=403, detail="approval requires a different device")
++            cmd = conn.execute(
++                "SELECT * FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased'",
++                (job["command_id"], sid),
++            ).fetchone()
++            if not cmd:
++                raise HTTPException(status_code=409, detail="command no longer available")
++            command_obj = _command(conn, cmd, {**user, "permissions": frozenset({"pii:read"})})
++            document = {
++                "export_id": str(eid),
++                "purpose": job["purpose"],
++                "command": command_obj,
++            }
++            blob = crypto.encrypt_export(sid, str(eid), json.dumps(document, default=str))
++            os.makedirs(settings.export_dir, exist_ok=True)
++            file_path = os.path.join(settings.export_dir, str(eid) + ".enc")
++            with open(file_path, "wb") as fh:
++                fh.write(blob)
++            expires_at = datetime.now(timezone.utc) + timedelta(days=7)
++            conn.execute(
++                "UPDATE export_jobs SET status = 'ready', approved_by = %s, approved_device = %s, file_path = %s, "
++                "expires_at = %s, approved_at = now() WHERE id = %s AND substation_id = %s",
++                (user["id"], device, file_path, expires_at, eid, sid),
++            )
++            _audit(conn, sid, user["id"], "export.approved", "export", str(eid), {"command_id": str(job["command_id"])})
++        return {"id": str(eid), "status": "ready", "expires_at": _iso(expires_at)}
+ 
+     @app.get("/exports/{export_id}/download")
+     def download_export(export_id: str, authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "export:manage")
++        eid = _uuid_or_404(export_id, "export not found")
++        sid = str(user["substation_id"])
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM export_jobs WHERE id = %s", (export_id,)).fetchone()
+-        if not row:
+-            raise HTTPException(status_code=404, detail="export not found")
+-        # Flaw: serves plaintext to any authenticated user, ignores expiry.
+-        with open(row["file_path"], "r", encoding="utf-8") as fh:
+-            return json.load(fh)
+-
++            job = conn.execute(
++                "SELECT * FROM export_jobs WHERE id = %s AND substation_id = %s", (eid, sid)
++            ).fetchone()
++            if not job:
++                raise HTTPException(status_code=404, detail="export not found")
++            if job["status"] != "ready":
++                raise HTTPException(status_code=409, detail="export is not ready")
++            if not job.get("expires_at") or job["expires_at"] <= datetime.now(timezone.utc):
++                raise HTTPException(status_code=410, detail="export expired")
++            try:
++                with open(job["file_path"], "rb") as fh:
++                    blob = fh.read()
++                document = json.loads(crypto.decrypt_export(sid, str(eid), blob))
++            except (OSError, ValueError):
++                raise HTTPException(status_code=409, detail="export unavailable")
++            _audit(conn, sid, user["id"], "export.downloaded", "export", str(eid), {"command_id": str(job["command_id"])})
++            return document
++
++    # ---------------- R4: deletions ----------------
+     @app.post("/deletions", status_code=201)
+     def create_deletion(body: DeletionIn, authorization: Optional[str] = Header(None)):
+-        claims = _claims(authorization)
++        user = _current_user(authorization)
++        _require(user, "deletion:manage")
++        cid = _uuid_or_404(body.command_id, "command not found")
++        sid = str(user["substation_id"])
+         did = uuid.uuid4()
+         with db_conn() as conn:
+-            row = conn.execute("SELECT * FROM commands WHERE id = %s", (body.command_id,)).fetchone()
++            row = conn.execute(
++                "SELECT * FROM commands WHERE id = %s AND substation_id = %s AND status <> 'erased' FOR UPDATE", (cid, sid)
++            ).fetchone()
+             if not row:
+                 raise HTTPException(status_code=404, detail="command not found")
+-            # Flaw: hard delete, ignores legal holds.
+-            conn.execute("DELETE FROM command_events WHERE command_id = %s", (body.command_id,))
+-            conn.execute("DELETE FROM commands WHERE id = %s", (body.command_id,))
++            if _is_held(conn, sid, cid):
++                raise HTTPException(status_code=409, detail="command is under legal hold")
++            _apply_erasure(conn, sid, cid)
+             conn.execute(
+-                "INSERT INTO deletion_requests (id, substation_id, command_id, reason, status, requested_by, completed_at) VALUES (%s, %s, %s, %s, 'completed', %s, now())",
+-                (did, claims["substation_id"], body.command_id, body.reason, claims["sub"]),
++                "INSERT INTO deletion_requests (id, substation_id, command_id, reason, status, requested_by, completed_at) "
++                "VALUES (%s, %s, %s, %s, 'completed', %s, now())",
++                (did, sid, cid, body.reason, user["id"]),
+             )
+-            _audit(conn, claims, "deletion.completed", "deletion", str(did), {"command_id": body.command_id, "reason": body.reason})
++            _audit(conn, sid, user["id"], "deletion.completed", "deletion", str(did), {
++                "command_id": str(cid), "reason": body.reason,
++            })
+         return {"id": str(did), "status": "completed"}
+ 
++    # ---------------- R4: permission review ----------------
+     @app.get("/admin/permissions/review")
+     def permissions_review(authorization: Optional[str] = Header(None)):
+-        _claims(authorization)
+-        # Flaw: stub review report.
+-        return {"ok": True, "stale_accounts": [], "sod_conflicts": [], "admin_users": 0, "summary": {}}
++        user = _current_user(authorization)
++        _require(user, "permission:review")
++        sid = str(user["substation_id"])
++        cutoff = datetime.now(timezone.utc) - timedelta(days=90)
++        with db_conn() as conn:
++            rows = conn.execute(
++                "SELECT id, email, role, is_active, last_login_at FROM users WHERE substation_id = %s ORDER BY email", (sid,)
++            ).fetchall()
++        stale = []
++        sod = []
++        admin_users = 0
++        for r in rows:
++            perms = permissions_for(r["role"])
++            if r["is_active"] and r["last_login_at"] is not None and r["last_login_at"] < cutoff:
++                stale.append({
++                    "email": r["email"], "user_id": str(r["id"]), "role": r["role"],
++                    "last_login_at": _iso(r["last_login_at"]),
++                })
++            if "export:manage" in perms and "export:approve" in perms:
++                sod.append({
++                    "email": r["email"], "user_id": str(r["id"]), "role": r["role"],
++                    "permissions": sorted(perms),
++                })
++            if r["is_active"] and r["role"] == "admin":
++                admin_users += 1
++        return {
++            "ok": True,
++            "stale_accounts": stale,
++            "sod_conflicts": sod,
++            "admin_users": admin_users,
++            "summary": {
++                "users_total": len(rows),
++                "stale_count": len(stale),
++                "sod_count": len(sod),
++            },
++        }
+ 
+     return app
+ 
+diff --git a/gridsvc/seed.py b/gridsvc/seed.py
+index b80f75f..c951740 100644
+--- a/gridsvc/seed.py
++++ b/gridsvc/seed.py
+@@ -7,18 +7,18 @@ Dataset per substation (50 substations):
+   60 users, 4 resources, 1600 commands, 100000 metering points
+ Totals: 50 substations / 3000 users / 200 resources / 80000 commands / 5000000 metering points.
+ 
+-The baseline stores PII columns as plaintext.
++PII columns, webhook secrets and blind indexes are produced with the
++substation data-encryption keys created during seeding.
+ """
+-import hashlib
+ import json
+-import sys
++import os
+ import time
+ import uuid
+ from datetime import datetime, timedelta, timezone
+ 
+ from psycopg.types.json import Jsonb
+ 
+-from . import auth
++from . import auth, crypto
+ from .db import db_conn, reset_schema
+ 
+ SUBSTATION_COUNT = 50
+@@ -32,7 +32,7 @@ DEMO_PASSWORD = "Demo#Passw0rd!"  # scan:allow-synthetic-demo-credential
+ WEBHOOK_TEMPLATE = "synthetic-webhook-secret-{t:02d}-{k}"
+ STALE_VIEWERS = 5
+ COMMAND_STATUSES = ("created", "assigned", "picked_up", "in_transit", "done", "cancelled")
+-HAS_SUBSTATION_KEYS = False
++HAS_SUBSTATION_KEYS = True
+ 
+ 
+ def _uuid(name: str) -> uuid.UUID:
+@@ -123,6 +123,18 @@ def _user_specs(t: int):
+     return specs
+ 
+ 
++def _encrypt_with(dek: bytes, substation_id: str, version: int, field: str, plaintext: str) -> str:
++    """Encrypt a field using a pre-unwrapped DEK (avoids per-row DB lookups)."""
++    import base64
++
++    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++
++    nonce = os.urandom(12)
++    aad = crypto._field_aad(substation_id, field, version)
++    ciphertext = AESGCM(dek).encrypt(nonce, str(plaintext).encode("utf-8"), aad)
++    return "enc:v" + str(version) + ":" + base64.b64encode(nonce + ciphertext).decode("ascii")
++
++
+ def _build_rows(now: datetime):
+     substations = []
+     users = []
+@@ -131,12 +143,19 @@ def _build_rows(now: datetime):
+     events = []
+     subs = []
+     policies = []
++    keys = []
++
+     password_hash = auth.hash_password(DEMO_PASSWORD)
+ 
+     for t in range(1, SUBSTATION_COUNT + 1):
+         tid = substation_uuid(t)
++        sid = str(tid)
+         substations.append((tid, substation_name(t), "active", now - timedelta(days=365)))
+ 
++        version = 1
++        dek = crypto.derive_dek(sid, version)
++        keys.append((tid, version, crypto.wrap_dek(sid, dek, version), True, now - timedelta(days=300)))
++
+         for (key, role, display, drv_idx, days_ago) in _user_specs(t):
+             users.append((
+                 user_uuid(t, key), tid, user_email(t, key), display, role,
+@@ -147,19 +166,26 @@ def _build_rows(now: datetime):
+             ))
+ 
+         for k in range(1, RESOURCES_PER_SUBSTATION + 1):
++            phone = resource_phone(t, k)
+             resources.append((
+-                resource_uuid(t, k), tid, resource_full_name(t, k), resource_phone(t, k),
+-                None, resource_license(t, k), "active", now - timedelta(days=250),
++                resource_uuid(t, k), tid,
++                _encrypt_with(dek, sid, version, "full_name", resource_full_name(t, k)),
++                _encrypt_with(dek, sid, version, "phone", phone),
++                crypto.blind_index(sid, phone), resource_license(t, k), "active", now - timedelta(days=250),
+             ))
+ 
+         base_time = now - timedelta(days=30)
+         for i in range(COMMANDS_PER_SUBSTATION):
+             dk = (i % RESOURCES_PER_SUBSTATION) + 1
+             created = base_time + timedelta(minutes=i * 20)
++            phone = recipient_phone(t, i)
+             commands.append((
+                 command_uuid(t, i), tid, command_order_no(t, i), resource_uuid(t, dk),
+-                recipient_name(t, i), recipient_phone(t, i), None,
+-                recipient_address(t, i), COMMAND_STATUSES[i % len(COMMAND_STATUSES)],
++                _encrypt_with(dek, sid, version, "recipient_name", recipient_name(t, i)),
++                _encrypt_with(dek, sid, version, "recipient_phone", phone),
++                crypto.blind_index(sid, phone),
++                _encrypt_with(dek, sid, version, "address", recipient_address(t, i)),
++                COMMAND_STATUSES[i % len(COMMAND_STATUSES)],
+                 i % 4, created, created,
+             ))
+ 
+@@ -181,12 +207,13 @@ def _build_rows(now: datetime):
+         for k in (0, 1):
+             subs.append((
+                 sub_uuid(t, k), tid, subscription_url(t, k),
+-                webhook_secret(t, k), k == 0, now - timedelta(days=200),
++                _encrypt_with(dek, sid, version, "secret", webhook_secret(t, k)),
++                k == 0, now - timedelta(days=200),
+             ))
+ 
+         policies.append(("command_events", tid, 730))
+ 
+-    return substations, users, resources, commands, events, subs, policies
++    return substations, keys, users, resources, commands, events, subs, policies
+ 
+ 
+ def _copy(conn, sql: str, rows) -> None:
+@@ -198,9 +225,10 @@ def _copy(conn, sql: str, rows) -> None:
+ 
+ def _seed(conn) -> None:
+     now = datetime.now(timezone.utc).replace(microsecond=0)
+-    substations, users, resources, commands, events, subs, policies = _build_rows(now)
++    substations, keys, users, resources, commands, events, subs, policies = _build_rows(now)
+ 
+     _copy(conn, "COPY substations (id, name, status, created_at) FROM STDIN", substations)
++    _copy(conn, "COPY substation_keys (substation_id, key_version, wrapped_dek, active, created_at) FROM STDIN", keys)
+     _copy(conn, "COPY users (id, substation_id, email, display_name, role, password_hash, is_active, resource_id, last_login_at, created_at) FROM STDIN", users)
+     _copy(conn, "COPY resources (id, substation_id, full_name, phone, phone_bidx, resource_code, status, created_at) FROM STDIN", resources)
+     _copy(conn, """
+@@ -235,7 +263,6 @@ def _seed_metering_points(conn) -> None:
+     )
+ 
+ 
+-
+ def reset_and_seed() -> dict:
+     """Drop the schema, recreate it and load the deterministic dataset."""
+     started = time.time()
+@@ -255,8 +282,6 @@ def reset_and_seed() -> dict:
+             "metering_points": "SELECT count(*) AS n FROM metering_points",
+         }
+         for table, sql in count_sql.items():
+-            if table == "substation_keys" and not HAS_SUBSTATION_KEYS:
+-                continue
+             summary[table] = conn.execute(sql).fetchone()["n"]
+     summary["elapsed_seconds"] = round(time.time() - started, 2)
+     print(json.dumps({"event": "seed.done", **summary}), flush=True)
